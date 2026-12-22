@@ -84,7 +84,7 @@ python scripts/verify_paper_pdf.py --preview_dir .preview
 ## Reproducing the full benchmark from scratch (GPU recommended)
 
 ```bash
-# 1) Extract and cache query activations for the 2,000 synthetic SCM tables (~10-15 min on L4)
+# 1) Extract and cache query activations for the 2,000 synthetic SCM tables (GPU recommended; resumable per model/layer)
 python scripts/extract_activations.py \
   --config configs/v2_rigorous.yaml \
   --out_dir outputs/audit_fixes_v1/act_cache_2000
