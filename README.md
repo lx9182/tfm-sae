@@ -107,6 +107,9 @@ Notes:
 - OpenML-CC18 runs are deterministic given the five split seeds (42–46) and strict $N_{\text{train}}\le512$, $N_{\text{test}}\le128$ caps.
 - Full artifacts/checkpoints are intentionally not versioned; only compact CSV/JSON summary tables are archived here.
 
-## Paper / citation
+## Paper / citation / license
 
-The manuscript source and compiled PDF live under [`paper/`](paper/). Please cite the arXiv preprint once it is posted. A machine-readable citation file and license will be added with the preprint release.
+The manuscript source and compiled PDF live under [`paper/`](paper/). Please cite the arXiv preprint once it is posted; a machine-readable citation file will be added with the preprint release.
+
+- **Code, scripts, configurations, tests, and compact result tables:** MIT License — see [`LICENSE`](LICENSE).
+- **Paper text, PDF, and figures (`paper/`):** Creative Commons Attribution 4.0 International (CC BY 4.0) — see [`paper/LICENSE`](paper/LICENSE).
