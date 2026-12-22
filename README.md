@@ -4,13 +4,14 @@ Code, configurations, tests, and compact verified result tables for the paper:
 
 > **Do Tabular Foundation Models Need Sparse Autoencoders? Spectral Dispersion, Feature Splitting, and Causal Steering in TabPFN-v2 and TabICLv2**
 
+- **Author:** Binh Nguyen (Independent Researcher) ? lx9182@gmail.com ? [ORCID: 0009-0001-1136-3187](https://orcid.org/0009-0001-1136-3187)
 - **Paper PDF:** [`paper/main.pdf`](paper/main.pdf)
 - **arXiv:** to be added upon posting
 - **Code / artifact repository:** this repository
 
 ## What this repository contains
 
-A single version-locked diagnostic pipeline (`tfm-sae`, v2 rigorous) auditing two pretrained Tabular Foundation Models — **TabPFN-v2** and **TabICLv2** — on 2,000 synthetic Structural Causal Model tables (14 ground-truth attributes) and 12 OpenML-CC18 datasets (5 stratified splits).
+A diagnostic pipeline (`tfm-sae`, v2 rigorous) auditing two pretrained Tabular Foundation Models — **TabPFN-v2** and **TabICLv2** — on 2,000 synthetic Structural Causal Model tables (14 ground-truth attributes) and 12 OpenML-CC18 datasets (5 stratified splits).
 
 Main findings summarized in the paper:
 
@@ -41,7 +42,7 @@ Main findings summarized in the paper:
 
 ### About `outputs/v2_rigorous/`
 
-This repository versions the **compact verified result tables** (17 CSV/JSON files, ~2.3 MB) corresponding to all paper claims. The full run (checkpoints, partial caches, activation caches, logs; ~1.9 GB and excluded by `.gitignore`) was produced from clean git commit `7f8df66` (`git_dirty=False`) on an NVIDIA L4 (Python 3.13.18, PyTorch 2.14.1+cu130, `tabpfn==10.3.0`, `tabicl==2.2.1`).
+This repository versions the **compact verified result tables** (17 CSV/JSON files, ~2.3 MB) corresponding to all paper claims. Full run artifacts (checkpoints, partial caches, activation caches, logs; ~1.9 GB) are excluded by `.gitignore` and can be regenerated with the instructions below.
 
 ## Quick verification (fast, CPU-only)
 
@@ -55,7 +56,7 @@ The 10 tests cover AuxK dead-latent gradients and BatchTopK theta locking, scope
 
 ## Environment setup
 
-Tested stack: Python 3.13.18 (>=3.11 required by `pyproject.toml`), PyTorch 2.14.1+cu130, NVIDIA L4; `tabpfn==10.3.0`, `tabicl==2.2.1`. Install a CUDA-enabled PyTorch build appropriate for your machine, then:
+Reference package versions used for the paper: `tabpfn==10.3.0`, `tabicl==2.2.1` (Python >=3.11 required by `pyproject.toml`). Install a PyTorch build appropriate for your machine (CUDA-enabled if available), then:
 
 ```bash
 python -m venv .venv
