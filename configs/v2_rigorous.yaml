@@ -1,0 +1,120 @@
+# Canonical Post-Audit v2 Rigorous Protocol Config (Local GPU & Colab Compatible)
+# Preserves all v1 outputs untouched; writes self-auditing, incrementally resumable v2 artifacts to outputs/v2_rigorous/
+seed: 42
+device: cuda
+
+paths:
+  activation_dir: outputs/audit_fixes_v1/act_cache_2000
+  output_dir: outputs/v2_rigorous
+
+data:
+  n_tables: 2000
+  n_train: 128
+  n_test: 32
+  n_features: 10
+  train_table_cutoff: 1600
+
+models:
+  tabpfn_v2:
+    enabled: true
+    layers: ["L0", "L2", "L5", "L8", "L11"]
+  tabicl_v2:
+    enabled: true
+    layers: ["ROW", "ICL_L1", "ICL_L5", "ICL_L9", "ICL_L11"]
+
+rq1:
+  # 540 trained SAE runs total (180 unique SAE configs x 3 seeds):
+  #   - batch_topk & topk: 2 archs x 2 E x 3 k x 3 seeds x 10 layers = 360 runs
+  #   - relu_l1:           1 arch  x 2 E x 3 l1_coeffs x 3 seeds x 10 layers = 180 runs
+  expansions: [4, 8]
+  ks: [8, 16, 32]
+  relu_l1_coeffs: [0.0003, 0.001, 0.003]
+  seeds: [42, 43, 44]
+  epochs: 50
+  batch_size: 1024
+  lr: 0.0003
+  dead_epochs: 2.0
+  ks_probe: [1, 2, 5, 10, 20, 32]
+  n_ica: 64
+  cluster_bootstrap_resamples: 500
+  canonical_expansion: 8
+  canonical_k: 32
+
+rq2:
+  # Canonical SAE family used for RQ2/RQ3/RQ4 (matched with exact-k TopK control in RQ2A)
+  expansion: 8
+  seed: 42
+  ks: [8, 16, 32]
+  n_patch_tables: 80
+  self_repair:
+    n_train_mean_tables: 160
+    n_eval_tables: 80
+    bootstrap_resamples: 5000
+  ablation:
+    k: 32
+    n_tables: 60
+    n_units: 32
+    layers:
+      tabpfn_v2: ["L11"]
+      tabicl_v2: ["ICL_L9", "ICL_L11"]
+
+rq3:
+  expansion: 8
+  k: 32
+  seed: 42
+  probe_train_samples: 16000
+  n_permutations: 200
+  n_hungarian_perms: 100
+  hungarian_cap: 256
+  pairs:
+    - {tabpfn_v2: L8, tabicl_v2: ICL_L9}
+    - {tabpfn_v2: L11, tabicl_v2: ICL_L11}
+
+rq4a:
+  expansion: 8
+  k: 32
+  seed: 42
+  spurious_rho: 0.90
+  # In-stream training tables (0..159) used to fit stream-matched std, PCA, and SAE whenever scope != "query"
+  n_stream_train_tables: 160
+  stream_sae_epochs: 35
+  # Strictly disjoint 3-way split: Calib (fit directions) -> Val (select m*, alpha*) -> Eval (held-out test)
+  calib_base_id: 10000
+  n_calib_tables: 40
+  val_spur_base_id: 15000
+  n_val_spur_tables: 30
+  val_clean_base_id: 16000
+  n_val_clean_tables: 30
+  eval_spur_base_id: 20000
+  n_eval_spur_tables: 50
+  eval_clean_base_id: 30000
+  n_eval_clean_tables: 50
+  m_units: [1, 4, 16, 32]
+  diagnostic_test_m_units: [4, 32]
+  alphas_single: [0.5, 0.75, 1.0, 1.25]
+  alphas_multi: [0.5, 0.75, 1.0, 1.25]
+  max_val_table_inv_frac: 0.20
+  bootstrap_resamples: 5000
+  targets:
+    # Primary stream-matched query targets
+    - {model: tabpfn_v2, layer: L5, scope: query}
+    - {model: tabpfn_v2, layer: L11, scope: query}
+    - {model: tabicl_v2, layer: ROW, scope: query}
+    - {model: tabicl_v2, layer: ICL_L5, scope: query}
+    - {model: tabicl_v2, layer: ICL_L9, scope: query}
+    - {model: tabicl_v2, layer: ICL_L11, scope: query}
+    # Stream-matched multi-token / context+query scope ablations (std, PCA, SAE & calibration all in exact scope stream!)
+    - {model: tabpfn_v2, layer: L5, scope: query_all_cells}
+    - {model: tabicl_v2, layer: ROW, scope: all}
+
+rq4b:
+  max_train: 512
+  max_test: 128
+  split_seeds: [42, 43, 44, 45, 46]
+  train_oof_folds: 4
+  expansion: 8
+  seed: 42
+  ks: [16, 32]
+  patch_layers:
+    tabpfn_v2: ["L11"]
+    tabicl_v2: ["ROW", "ICL_L1", "ICL_L5", "ICL_L9", "ICL_L11"]

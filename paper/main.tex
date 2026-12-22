@@ -1,0 +1,596 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[top=0.78in, bottom=0.82in, left=0.68in, right=0.68in, columnsep=0.25in]{geometry}
+\usepackage{mathptmx}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{microtype}
+\usepackage{natbib}
+\usepackage{hyperref}
+
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\dbltopfraction}{0.92}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.82}
+\renewcommand{\dblfloatpagefraction}{0.82}
+\setcounter{dbltopnumber}{2}
+
+\definecolor{winGreen}{HTML}{E6F5EE}
+\definecolor{winAmber}{HTML}{FFF1DB}
+\definecolor{warnRed}{HTML}{FCE8E8}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!55!black,
+  citecolor=blue!55!black,
+  urlcolor=blue!55!black
+}
+
+\bibliographystyle{plainnat}
+
+\title{\textbf{Do Tabular Foundation Models Need Sparse Autoencoders?\\
+Spectral Dispersion, Feature Splitting, and Causal Steering in TabPFN-v2 and TabICLv2}}
+
+\author{
+  Anonymous Author(s) \\
+  \small Independent AI Research Portfolio \\
+  \small\textit{Code, configuration locks, and reproducibility scripts provided in the supplementary material.}
+}
+
+\date{}
+
+\begin{document}
+
+% Single-column title and centered abstract (~168 words) with wider margins (0.84\textwidth)
+\twocolumn[
+  \begin{@twocolumnfalse}
+    \maketitle
+    \begin{center}
+      \begin{minipage}{0.84\textwidth}
+        \begin{center}
+          \textbf{\large Abstract}
+        \end{center}
+        \vspace{0.25em}
+        \small
+        Sparse Autoencoders (SAEs) are widely used to decompose dense activations of Large Language Models into interpretable features under the superposition hypothesis. Yet it remains unclear whether \emph{Tabular Foundation Models}---transformers pre-trained to perform single-pass Bayesian prediction on tables---rely on high-capacity superposition or instead compress tasks onto low-dimensional manifolds where overcomplete dictionaries are unnecessary. We audit two architecturally distinct models, \textbf{TabPFN-v2} (cell-grid attention) and \textbf{TabICLv2} (row-collapsed in-context learning), across 2,000 controlled causal tables and 12 real-world OpenML-CC18 benchmarks. As a default interpretability tool, we find that Tabular Foundation Models do \emph{not} need SAEs. First, a sparsity-matched principal component baseline beats trained SAEs on 9/10 layers in concept probing due to feature splitting, leaving SAE gains confined to early missingness and corruption detectors. Second, SAE causal reconstruction beats rank-matched linear projection only in high-dispersion early/mid layers, while readout manifolds compress strongly and converge across architectures without one-to-one latent alignment. Third, mid-layer rank-1 steering mitigates spurious shortcuts in \textbf{TabICLv2}, whereas standard ReLU SAE clamping fails under sign-flipped shifts due to one-sided activation sign blindness.
+      \end{minipage}
+    \end{center}
+    \vspace{1.3em}
+  \end{@twocolumnfalse}
+]
+
+% ===================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Tabular Foundation Models (TFMs) such as \textbf{TabPFN-v2} \citep{hollmann2025nature,ye2025closer} and \textbf{TabICLv2} \citep{qu2025tabicl,qu2026tabiclv2} classify unseen tables in a single forward pass via in-context learning (ICL), matching or surpassing tuned gradient-boosted trees on small and medium datasets. Building on Prior-Data Fitted Networks \citep{muller2022transformers,hollmann2023tabpfn} alongside recent scalable successors \citep{ma2024tabdpt,grinsztajn2025tabpfn25,limix2m2026}, TFMs amortize posterior predictive inference rather than memorizing vast text corpora. Despite rapid adoption, their internal representations remain much less understood than those of Large Language Models (LLMs).
+
+In LLM interpretability, Sparse Autoencoders (SAEs) \citep{cunningham2023sparse,gao2024scaling,bussmann2024batchtopk} address the \emph{superposition hypothesis} \citep{elhage2022toy}: when a network packs many more sparse concepts than residual dimensions, linear orthogonal axes mix concepts together. Even in LLMs, however, recent audits show that SAEs often trail simple linear probes \citep{kantamneni2025useful}, lack canonical atomic units \citep{leask2025canonical}, require random-dictionary sanity checks \citep{korznikov2026sanity}, and suffer from feature splitting, absorption, and hedging \citep{chanin2024absorption,chanin2025hedging}.
+
+TFMs test the superposition premise under radically different geometry. Each forward pass solves \emph{one inference task per context}, allowing late layers to compress onto low-rank decision manifolds \citep{sharma2026spectral,bilos2026mechanistic}. Moreover, tabular tasks can be synthesized from exact Structural Causal Models (SCMs) with known functional regimes, corruptions, and counterfactual spurious shifts \citep{vlontzos2026entangled}, pairing exact ground-truth evaluation with leak-free real-data validation on OpenML-CC18 \citep{bischl2021openml}. Table~\ref{tab:glance} summarizes our four research questions and headline findings at a glance.
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Findings at a Glance: Do Pretrained Tabular Foundation Models Need Sparse Autoencoders?}}
+\label{tab:glance}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{l>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{5.5cm}>{\raggedright\arraybackslash}p{5.6cm}}
+\toprule
+\textbf{RQ} & \textbf{Core Question} & \textbf{Short Answer} & \textbf{Primary Evidence} \\
+\midrule
+\textbf{RQ1} & Do SAEs beat sparse linear axes in concept probing? & \textbf{No by default} (feature splitting; wins only on early corruption flags). & \texttt{TopK-PCA} wins 9/10 layers at $k_p\!=\!1$, 10/10 at $k_p\!=\!32$ (Table~\ref{tab:rq1}, Fig.~\ref{fig:rq1}). \\
+\textbf{RQ2} & When do SAEs improve causal reconstruction patching? & \textbf{Only when spectral dispersion $\mathrm{PR} > k$}; 2D cell grids also self-repair. & $\mathrm{PR}/k$ rank corr.\ $\rho\!=\!+0.63$ vs.\ $+0.31$ for $\mathrm{eRank}/k$ (Figs.~\ref{fig:geom_sr}--\ref{fig:rq2}). \\
+\textbf{RQ3} & Do distinct TFMs learn universal SAE features? & \textbf{Subspaces align, atomic latents do not} (SAEs $\le$ random null). & Residualized readout $\mathrm{CKA}\!=\!0.69$; atomic excess $\le$ random (Fig.~\ref{fig:rq3}). \\
+\textbf{RQ4} & Can SAEs debias shortcuts and transfer to real data? & \textbf{ReLU sign blindness blocks clamping}; readout transfer matches PCA. & 4-way bridge \& leak-free OpenML OOF \texttt{Train-Fit PCA} (Table~\ref{tab:rq4a}, Figs.~\ref{fig:rq4a}--\ref{fig:rq4b}). \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Contributions.} From a version-locked pipeline (commit \texttt{7f8df66}, 540 trained SAE runs across 3 seeds, and 60 stratified OpenML runs), we make three concise contributions:
+\begin{enumerate}
+  \item \textbf{Matched-Sparsity TFM Dictionary Benchmark (\textbf{RQ1}):} Benchmarking \texttt{BatchTopK}, \texttt{TopK}, and \texttt{ReLU-L1} SAEs against sparsity-matched \texttt{TopK-PCA} across 14 SCM attributes, we show that SAEs beat random dictionaries on all 10 layers yet lose to \texttt{TopK-PCA} on 9/10 layers ($-5.7$ pp mean AUROC), winning selectively only on localized binary missingness and corruption thresholds.
+  \item \textbf{Spectral Dispersion Regularity, Self-Repair, and Subspace Convergence (\textbf{RQ2--RQ3}):} We show that Participation Ratio relative to budget ($\mathrm{PR}/k$) predicts SAE causal patching gains twice as strongly as Shannon effective rank, isolate a cell- vs.\ row-level self-repair dissociation using fixed training means, and show that readout subspaces remain aligned ($\mathrm{CKA}=0.69$) after residualizing out labels and logits without atomic latent universality.
+  \item \textbf{ReLU Sign Blindness in Steering and Leak-Free OpenML Validation (\textbf{RQ4}):} Using disjoint calibration/validation/test splits and a 4-way SAE intervention bridge, we show that one-sided ReLU sign blindness---not decoder overlap alone---causes SAE clamping to fail under sign-flipped spurious shifts ($+S \mapsto -S$), document logit inversion even at $\alpha=1.0$, and confirm zero-shot readout parity against leak-free 4-fold out-of-fold \texttt{Train-Fit PCA-32} on OpenML-CC18.
+\end{enumerate}
+
+% ===================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{TFMs and Mechanistic Interpretability.}
+Prior-Data Fitted Networks \citep{muller2022transformers} enabled single-pass tabular inference in \texttt{TabPFN-v1/v2} \citep{hollmann2023tabpfn,hollmann2025nature,ye2025closer,pfefferle2025nanotabpfn}, while \texttt{TabICL/v2} \citep{qu2025tabicl,qu2026tabiclv2} decouple column set-attention from row-level ICL alongside newer scalable systems \citep{ma2024tabdpt,grinsztajn2025tabpfn25,limix2m2026}. Recent non-SAE mechanistic studies examine intrinsic rank and readout motifs \citep{bilos2026mechanistic}, depthwise refinement and layer redundancy \citep{rezaeibalef2025towards,rezaeibalef2026one}, attention-head localization \citep{gupta2026where}, algebraic representations \citep{gupta2026looking}, mid-layer causal graph signals \citep{swelam2025causal}, spectral subspaces \citep{sharma2026spectral}, and selective neurons \citep{knauer2026grandmother}. On robustness, \citet{vlontzos2026entangled} formalize spurious routing in tabular ICL and input-level \texttt{S-swap}, while \citet{li2026causalsteering} explore cohort causal steering on \texttt{TabPFN}. We complement these works with the first systematic SAE and matched-$L_0$ benchmark on pretrained TFMs.
+
+\paragraph{SAEs Across Modalities.}
+Architectural advances over L1 SAEs \citep{cunningham2023sparse} include TopK+AuxK \citep{gao2024scaling}, JumpReLU \citep{rajamanoharan2024jumping}, and BatchTopK \citep{bussmann2024batchtopk}. Critical LLM benchmarks---\texttt{SAEBench} \citep{karvonen2025saebench}, \texttt{SAGE} \citep{venhoff2024sage}, and \texttt{SynthSAEBench} \citep{chanin2026synthsaebench}---expose disconnects between reconstruction error and disentanglement \citep{chanin2024absorption,chanin2025hedging,leask2025canonical,kantamneni2025useful,korznikov2026sanity}. Outside text, SAEs have been applied to time-series and EEG foundation models \citep{mishra2026chronos,lehnschioler2026eeg} alongside warnings on redundancy, interference, and steering null-spaces \citep{wilinski2024exploring,pandey2025semantics,yang2026dynamical}, while \texttt{XNNTab} \citep{elhadri2025xnntab} trains SAEs inside single-table MLPs rather than auditing pretrained ICL foundation models.
+
+% ===================================================================
+\section{Experimental Setup and Core Formulations}
+\label{sec:setup}
+
+We present only the core equations needed to interpret our benchmarks here; complete mathematical definitions, preprocessing operators, and a full acronym glossary appear in Appendix~\ref{app:math}.
+
+\paragraph{Models and Residual Streams.}
+We run deterministic single-estimator passes (\texttt{n\_estimators=1}) on two pretrained architectures:
+(1) \textbf{TabPFN-v2} ($7.24$M parameters, $12$ alternating column/row blocks, $d=192$), which maintains a 2D cell grid of $G=16$ grouped feature slots plus one target slot (\texttt{-1}); by default (\texttt{query} stream) we hook query target cells at blocks $\{\texttt{L0, L2, L5, L8, L11}\}$, and additionally intervene on feature slots in self-repair and steering tests.
+(2) \textbf{TabICLv2} ($27.55$M parameters, $d=512$), which collapses each row into one $512$-d token (\texttt{ROW}, pre-label-fusion) before $12$ sample-wise ICL blocks; we hook query rows at $\{\texttt{ROW, ICL-1, ICL-5, ICL-9, ICL-11}\}$ (corresponding to code hooks \texttt{ICL\_L1..ICL\_L11}), and explicitly contrast query-only (\texttt{query}) vs.\ full context+query (\texttt{full}) streams at \texttt{ROW}.
+
+\paragraph{Synthetic SCM Corpus.}
+We generate $2{,}000$ binary classification tables ($N_{\text{tr}}=128$ context rows, $N_{\text{te}}=32$ query rows, $F=10$ input features), split strictly by table ID into $1{,}600$ training tables ($51{,}200$ query vectors/layer) and $400$ held-out evaluation tables ($12{,}800$ vectors/layer). Tables balance four causal mechanisms (\texttt{linear}, \texttt{poly}, \texttt{tree}, \texttt{xor}) and carry $14$ binary ground-truth labels ($7$ table-level, $3$ standard row-level, and $4$ rare row-level corruptions/conjunctions; Table~\ref{tab:app_attrs}).
+
+\paragraph{SAEs and Sparsity-Matched \texttt{TopK-PCA}.}
+Activations $h \in \mathbb{R}^d$ are standardized to $\tilde{h} = (h - \mu_{\text{tr}})/\sigma_{\text{tr}}$ using a train-only global root-mean-square scale $\sigma_{\text{tr}}$ that preserves Euclidean angles (Appendix~\ref{app:math}). An SAE with expansion $E \in \{4,8\}$ learns $M = Ed$ unit-norm decoder atoms $\{d_j\}_{j=1}^M$:
+\begin{align}
+  a(\tilde{h}) &= W_{\text{enc}}(\tilde{h} - b_{\text{dec}}) + b_{\text{enc}}, \nonumber \\
+  z_j(\tilde{h}) &= a_j(\tilde{h})\,\mathbb{I}[a_j(\tilde{h}) > \theta^\star], \quad
+  \hat{\tilde{h}} = W_{\text{dec}}^\top z(\tilde{h}) + b_{\text{dec}}.
+  \label{eq:sae_core}
+\end{align}
+In plain terms, \texttt{BatchTopK} selects the top $Bk$ positive activations per training batch and then locks a fixed scalar JumpReLU threshold $\theta^\star$ after training so test-time encoding is strictly sample-independent. We train \texttt{BatchTopK}, per-sample \texttt{TopK}, and soft \texttt{ReLU-L1} SAEs for $50$ epochs across $3$ seeds $\{42,43,44\}$ using continuous Ghost-ReLU \texttt{AuxK} dead-latent revival (Eq.~\ref{eq:app_auxk}).
+
+To test whether non-linear overcomplete dictionaries beat an orthogonal linear basis at the \emph{exact same per-sample active budget} $L_0 \equiv k$, we project $\tilde{h}$ onto train-fitted PCA axes $V_d \in \mathbb{R}^{d \times d}$ and keep only the $k$ largest-magnitude coordinates per sample (\textbf{\texttt{TopK-PCA}}):
+\begin{equation}
+  c(\tilde{h}) = V_d^\top \tilde{h},
+  \qquad
+  c^{(k)}_j(\tilde{h}) = c_j(\tilde{h})\,\mathbb{I}\!\big[|c_j(\tilde{h})| \in \mathrm{TopK}(|c(\tilde{h})|,\, k)\big].
+  \label{eq:topk_pca}
+\end{equation}
+
+% ===================================================================
+\section{RQ1: Do SAEs Beat Sparsity-Matched Linear Axes in Probing?}
+\label{sec:rq1}
+
+\textbf{Question:} Do overcomplete SAEs recover tabular structural concepts that simpler sparse linear decompositions miss? \textbf{Short answer:} \emph{No as a default.} While trained SAEs consistently beat untrained random dictionaries, sparsity-matched \texttt{TopK-PCA} outperforms \texttt{BatchTopK} SAEs on $9/10$ layers under single-unit probing and $10/10$ layers under multi-unit probing; SAE wins are confined to early localized missingness and corruption thresholds.
+
+\paragraph{Sparse Probing Metric.}
+For each attribute $y \in \{0,1\}$ and probing budget $k_p \in \{1, 2, 5, 10, 20, 32\}$, we select the $k_p$ units with highest absolute Pearson correlation on a stratified training subsample ($8{,}000$ train rows; $12{,}000$ for the dense \texttt{Full Linear} ceiling) and evaluate an $\ell_2$-regularized logistic probe on the $400$ held-out tables:
+\begin{equation}
+  S_{k_p}(y) = \operatorname{arg\,top}_{k_p} \big| r_{\text{tr}}(z_j,\, y) \big|,
+  \qquad
+  \hat{p}_i = \sigma\!\big(w^\top z_{i, S_{k_p}(y)} + b\big).
+  \label{eq:rq1_probe}
+\end{equation}
+Intuitively, $k_p=1$ tests single-unit monosemanticity, whereas increasing $k_p$ up to $32$ tests how rapidly accuracy recovers when split features are recombined. Our unified sweep spans $540$ trained SAE runs ($180$ unique configurations $\times$ $3$ seeds), $180$ matched-$L_0$ random SAE runs, and $100$ deterministic baselines.
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{RQ1 Pairwise Probing Comparison Across All 14 Attributes ($E=8, k=32$, 3-Seed Mean AUROC).} \textbf{BTK} = \texttt{BatchTopK} SAE; \textbf{TopK-PCA} enforces exact $L_0=32$ per sample; \textbf{$\Delta$} = $\mathrm{BTK} - \mathrm{TopK\text{-}PCA}$ in percentage points (pp); \textbf{FullLin Ceiling} = unconstrained dense linear probe on raw activations. Bold marks the pairwise winner; \colorbox{winGreen}{green} (`$\blacktriangledown$') indicates \texttt{TopK-PCA} wins and \colorbox{winAmber}{amber} (`$\blacktriangle$') indicates \texttt{BTK} wins. Full SAE health (explained variance, $L_0$, dead\%) and secondary baselines appear in Table~\ref{tab:app_rq1_health}.}
+\label{tab:rq1}
+\small
+\setlength{\tabcolsep}{4.3pt}
+\begin{tabular}{ll ccc ccc c}
+\toprule
+ & & \multicolumn{3}{c}{\textbf{Single-Unit Probing ($k_p = 1$)}} & \multicolumn{3}{c}{\textbf{Multi-Unit Probing ($k_p = 32$)}} & \textbf{Dense Ref.} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-9}
+\textbf{Model} & \textbf{Layer} & \textbf{BTK $\pm$ SD} & \textbf{TopK-PCA} & \textbf{$\Delta_{k_p=1}$ (pp)} & \textbf{BTK} & \textbf{TopK-PCA} & \textbf{$\Delta_{k_p=32}$ (pp)} & \textbf{FullLin Ceiling} \\
+\midrule
+\texttt{TabPFN-v2} & \texttt{L0}     & $\mathbf{0.635}{\scriptstyle\pm.007}$ & $0.597$ & \cellcolor{winAmber}$+3.80\;\blacktriangle$ & $0.671$ & $\mathbf{0.690}$ & \cellcolor{winGreen}$-1.90\;\blacktriangledown$ & $0.702$ \\
+\texttt{TabPFN-v2} & \texttt{L2}     & $0.681{\scriptstyle\pm.009}$ & $\mathbf{0.690}$ & \cellcolor{winGreen}$-0.93\;\blacktriangledown$ & $0.795$ & $\mathbf{0.836}$ & \cellcolor{winGreen}$-4.17\;\blacktriangledown$ & $0.846$ \\
+\texttt{TabPFN-v2} & \texttt{L5}     & $0.651{\scriptstyle\pm.004}$ & $\mathbf{0.680}$ & \cellcolor{winGreen}$-2.95\;\blacktriangledown$ & $0.794$ & $\mathbf{0.875}$ & \cellcolor{winGreen}$-8.10\;\blacktriangledown$ & $0.934$ \\
+\texttt{TabPFN-v2} & \texttt{L8}     & $0.670{\scriptstyle\pm.007}$ & $\mathbf{0.716}$ & \cellcolor{winGreen}$-4.60\;\blacktriangledown$ & $0.810$ & $\mathbf{0.873}$ & \cellcolor{winGreen}$-6.31\;\blacktriangledown$ & $0.920$ \\
+\texttt{TabPFN-v2} & \texttt{L11}    & $0.633{\scriptstyle\pm.003}$ & $\mathbf{0.696}$ & \cellcolor{winGreen}$-6.34\;\blacktriangledown$ & $0.794$ & $\mathbf{0.856}$ & \cellcolor{winGreen}$-6.24\;\blacktriangledown$ & $0.908$ \\
+\midrule
+\texttt{TabICLv2}  & \texttt{ROW}    & $0.587{\scriptstyle\pm.005}$ & $\mathbf{0.698}$ & \cellcolor{winGreen}$-11.11\;\blacktriangledown$ & $0.848$ & $\mathbf{0.894}$ & \cellcolor{winGreen}$-4.57\;\blacktriangledown$ & $0.958$ \\
+\texttt{TabICLv2}  & \texttt{ICL-1}  & $0.600{\scriptstyle\pm.013}$ & $\mathbf{0.688}$ & \cellcolor{winGreen}$-8.82\;\blacktriangledown$ & $0.839$ & $\mathbf{0.883}$ & \cellcolor{winGreen}$-4.39\;\blacktriangledown$ & $0.956$ \\
+\texttt{TabICLv2}  & \texttt{ICL-5}  & $0.559{\scriptstyle\pm.006}$ & $\mathbf{0.623}$ & \cellcolor{winGreen}$-6.43\;\blacktriangledown$ & $0.740$ & $\mathbf{0.800}$ & \cellcolor{winGreen}$-5.99\;\blacktriangledown$ & $0.944$ \\
+\texttt{TabICLv2}  & \texttt{ICL-9}  & $0.596{\scriptstyle\pm.010}$ & $\mathbf{0.713}$ & \cellcolor{winGreen}$-11.71\;\blacktriangledown$ & $0.818$ & $\mathbf{0.874}$ & \cellcolor{winGreen}$-5.66\;\blacktriangledown$ & $0.948$ \\
+\texttt{TabICLv2}  & \texttt{ICL-11} & $0.620{\scriptstyle\pm.006}$ & $\mathbf{0.699}$ & \cellcolor{winGreen}$-7.91\;\blacktriangledown$ & $0.842$ & $\mathbf{0.884}$ & \cellcolor{winGreen}$-4.24\;\blacktriangledown$ & $0.945$ \\
+\midrule
+\textbf{10-Layer Mean} & (9/10, 10/10) & $0.623$ & $\mathbf{0.680}$ & \cellcolor{winGreen}$\mathbf{-5.70}$ ($p\!=\!.010$) & $0.795$ & $\mathbf{0.847}$ & \cellcolor{winGreen}$\mathbf{-5.16}$ ($p\!=\!.002$) & $0.906$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_rq1_probing_and_splitting.pdf}
+\caption{\textbf{RQ1 Sparse Probing Gap and Feature Splitting.} \textbf{(a)} Single-unit ($k_p=1$) AUROC difference ($\mathrm{BatchTopK} - \mathrm{TopK\text{-}PCA}$, $\pm$ 3-seed SD): \texttt{TopK-PCA} wins on $9/10$ layers; \texttt{BatchTopK} wins only at early \texttt{TabPFN-v2 L0}. \textbf{(b)} Feature-splitting curves ($k_p \in \{1..32\}$, 95\% table-cluster bootstrap bands) show \texttt{TopK-PCA} dominating \texttt{BatchTopK} across all budgets.}
+\label{fig:rq1}
+\end{figure*}
+
+\paragraph{Feature Splitting vs.\ Localized Threshold Wins.}
+Results are highly reproducible across seeds (mean sample SD $< 0.007$ AUROC across all 180 configurations). \texttt{BatchTopK} ($E=8, k=32$) beats matched-$L_0$ \texttt{Random SAE} on all $10$ layers ($+5.5$ pp mean at $k_p=1$, Wilcoxon $p=0.002$), confirming non-trivial dictionary learning. Yet Table~\ref{tab:rq1} and Figure~\ref{fig:rq1} show that \texttt{BatchTopK} loses to sparsity-matched \texttt{TopK-PCA} on \textbf{$9/10$ layers} at $k_p=1$ ($-5.7$ pp, $p=0.010$) and \textbf{$10/10$ layers} at $k_p=32$ ($-5.2$ pp, $p=0.002$). Meanwhile, \texttt{TopK-PCA} retains an average of $97.2\%$ of \texttt{Dense-PCA} accuracy at $k_p=32$ ($91.4\%$ at high-dispersion \texttt{ICL-5}; $96.5\%$--$99.7\%$ elsewhere). Soft-sparsity \texttt{ReLU-L1} narrows the $k_p=1$ gap ($0.675$--$0.682$) only by remaining nearly dense ($L_0 = 410$--$462$ active units).
+
+Where do SAEs help? Across all $140$ (layer, attribute) pairs at $k_p=1$, \texttt{BatchTopK} beats \texttt{TopK-PCA} by $>0.5$ pp in \textbf{$18/140$ cells}, concentrated in early \texttt{TabPFN-v2} binary missingness and multi-corruption detectors: \texttt{L0 has\_missing} ($0.943$ vs.\ $0.665$, $+27.8$ pp), \texttt{L0 row\_has\_missing} ($+20.6$ pp), \texttt{L0 row\_multi\_corrupt} ($+11.8$ pp), \texttt{L2 row\_multi\_corrupt} ($+7.0$ pp), and \texttt{L5 is\_xor} ($+3.9$ pp). Averaged over depth, \texttt{TopK-PCA} wins on $14/14$ attributes. \emph{Takeaway: Overcomplete dictionaries fragment continuous low-rank axes via feature splitting, offering single-unit advantages only for sharp early anomaly flags.}
+
+% ===================================================================
+\section{RQ2: Spectral Dispersion, Self-Repair, and Causal Patching}
+\label{sec:rq2}
+
+\textbf{Question:} How does intrinsic dimensionality evolve across depth in cell-grid versus row-collapsed TFMs, and when do SAEs beat rank-matched \texttt{PCA-$k$} under causal patching? \textbf{Short answer:} \texttt{TabPFN-v2} stays low-dispersion throughout and self-repairs ablated target cells across \texttt{L0--L8} via intact feature cells, whereas \texttt{TabICLv2} expands broadly in mid-layers before funneling at readout; SAE patching beats \texttt{PCA-$k$} specifically when spectral dispersion exceeds budget ($\mathrm{PR} > k$).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_geometry_and_self_repair.pdf}
+\caption{\textbf{RQ2 Intrinsic Spectral Geometry and Fixed-Mean Self-Repair.} \textbf{(a)} Shannon Effective Rank ($\mathrm{eRank}$) and Participation Ratio ($\mathrm{PR}$) across 2,000 synthetic tables: \texttt{TabICLv2} peaks at \texttt{ICL-5} before dominant variance funnels sharply at \texttt{ICL-9} ($\mathrm{PR}=10.8$ despite $\mathrm{eRank}=51.2$). \textbf{(b)} Replacing target tokens with fixed training-table means leaves \texttt{TabPFN-v2} unharmed across \texttt{L0--L8}, whereas feature-cell replacement collapses early layers and \texttt{TabICLv2} collapses to $0.500$ everywhere.}
+\label{fig:geom_sr}
+\end{figure*}
+
+\paragraph{Spectral Dispersion ($\mathrm{eRank}$ vs.\ $\mathrm{PR}$).}
+Given normalized covariance eigenvalues $p_i = \sigma_i^2 / \sum_{j=1}^d \sigma_j^2$, Shannon Effective Rank \citep{roy2007erank} counts how many directions carry \emph{any} variance (including long weak tails), whereas Participation Ratio ($\mathrm{PR}$) counts how many dominant directions concentrate the \emph{bulk} of variance:
+\begin{equation}
+  \mathrm{eRank}(H) = \exp\!\left(-\sum_{i=1}^d p_i \log p_i\right),
+  \qquad
+  \mathrm{PR}(H) = \frac{1}{\sum_{i=1}^d p_i^2}.
+  \label{eq:erank_pr}
+\end{equation}
+Figure~\ref{fig:geom_sr}(a) reveals contrasting trajectories: \texttt{TabPFN-v2} remains tightly compressed across all blocks ($\mathrm{eRank}=2.2$--$5.5$, $\mathrm{PR}=1.7$--$3.1$), whereas \texttt{TabICLv2} expands to $\mathrm{eRank}=76.3$ ($\mathrm{PR}=40.5$) at \texttt{ICL-5}, concentrates dominant energy at \texttt{ICL-9} ($\mathrm{eRank}=51.2$ but $\mathrm{PR}=10.8$), and compresses to $\mathrm{PR}=3.6$ at readout \texttt{ICL-11}.
+
+\paragraph{Cell- vs.\ Row-Level Self-Repair Dissociation.}
+Using fixed position-specific means computed strictly over $160$ training tables ($[16, 192]$ across the $G=16$ grouped feature slots in \texttt{TabPFN-v2}; $[1, 512]$ in \texttt{TabICLv2}) and evaluated on $80$ held-out tables (Figure~\ref{fig:geom_sr}b), replacing \texttt{TabPFN-v2} query target tokens (\texttt{-1}) causes \emph{no detectable AUROC drop} across \texttt{L0--L8} ($0.940$ vs.\ $0.940$ clean; all 95\% CIs span $0$), collapsing to $0.500$ only at \texttt{L11}. Conversely, replacing all $16$ query feature slots collapses \texttt{L0} ($0.493$) and \texttt{L2} ($0.468$), partially recovers at \texttt{L5/L8} ($0.754/0.868$), and has zero effect at \texttt{L11}. In \texttt{TabICLv2}, row-token replacement collapses AUROC from $0.941$ to the $0.500$ constant floor at every layer because its 1D row stream lacks a parallel feature-cell bypass---pinpointing the token mechanism behind depthwise redundancy \citep{rezaeibalef2025towards,rezaeibalef2026one}.
+
+\paragraph{Causal Patching and Energy-Matched Ablation.}
+To test causal sufficiency at budget $k \in \{8, 16, 32\}$ ($80$ held-out tables), we replace query activations with SAE or rank-$k$ PCA reconstructions $\hat{H}$ and measure \textbf{Loss Recovered} relative to fixed training-mean ablation $\mu_{\text{tr}}$:
+\begin{equation}
+  \mathrm{LR}(\hat{H}) = \frac{\mathrm{NLL}(\mu_{\text{tr}}) - \mathrm{NLL}(\hat{H})}{\mathrm{NLL}(\mu_{\text{tr}}) - \mathrm{NLL}(H_{\text{clean}})}.
+  \label{eq:loss_recovered}
+\end{equation}
+Here $\mathrm{LR}=1$ means lossless causal recovery (values slightly above $1$ indicate mild low-rank denoising when $\mathrm{NLL}(\hat{H}) < \mathrm{NLL}(H_{\text{clean}})$).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_rq2_causal_patching.pdf}
+\caption{\textbf{RQ2 Causal Patching Regularity and Energy-Matched Ablation.} \textbf{(a)} Across all 18 non-self-repaired (layer, $k$) pairs, spectral dispersion $\mathrm{PR}/k$ predicts SAE advantage over \texttt{PCA-$k$} twice as strongly as $\mathrm{eRank}/k$ ($\rho=+0.63$ vs.\ $+0.31$), explaining why \texttt{ICL-9} ($\mathrm{PR}=10.4 < 16$) favors \texttt{PCA-$k$}. \textbf{(b)} Residual-preserving single-unit ablation ($60$ tables, $32$ units): SAEs induce $4.7\times$--\,$42.7\times$ larger $|\Delta\mathrm{NLL}|$ than exact $L_2$-energy-matched random sparse controls, while \texttt{PCA} concentrates readout impact into \texttt{PC0}.}
+\label{fig:rq2}
+\end{figure*}
+
+Figure~\ref{fig:rq2}(a) resolves why Shannon rank alone mispredicts causal patching. At \texttt{TabICLv2 ICL-9}, $\mathrm{eRank}=47.5$ exceeds $k \in \{16, 32\}$, yet \texttt{PCA-$k$} slightly outperforms \texttt{BatchTopK} ($99.3\%$ vs.\ $98.5\%$ at $k=16$) because $\mathrm{PR}$ has already dropped to $10.4$. Across all $18$ non-self-repaired (layer, $k$) pairs, \textbf{$\mathrm{PR}/k$ correlates strongly with $\mathrm{LR}_{\text{SAE}} - \mathrm{LR}_{\text{PCA}}$} (Spearman $\rho=+0.63$, vs.\ $+0.31$ for $\mathrm{eRank}/k$): SAEs win in high-dispersion early/mid \texttt{TabICLv2} layers (\texttt{ROW}: $+9.7$ pp at $k=8$, $+9.9$ pp at $k=16$, $p<10^{-4}$; \texttt{ICL-1}: $+2.8$ pp at $k=16$; \texttt{ICL-5}: $+5.8$ pp at $k=8$), whereas \texttt{PCA-$k$} saturates at $99.9\%$--$100\%$ at low-dispersion readouts. Under residual-preserving single-unit ablation (Figure~\ref{fig:rq2}b; Eq.~\ref{eq:app_ablation}), matching each SAE latent's exact removed $L_2^2$ energy shows that SAE units carry $4.7\times$ (\texttt{TabPFN L11}) to $42.7\times$ (\texttt{TabICLv2 ICL-9}) larger causal $|\Delta\mathrm{NLL}|$ than sparse random directions, while \texttt{PCA} concentrates readout impact almost entirely into \texttt{PC0} ($\Delta\mathrm{NLL}=0.24$--$0.42$). \emph{Takeaway: SAEs improve causal reconstruction only where variance remains dispersed across more than $k$ modes ($\mathrm{PR} > k$).}
+
+% ===================================================================
+\section{RQ3: Do Distinct TFMs Converge on Universal Latents?}
+\label{sec:rq3}
+
+\textbf{Question:} Does readout convergence between \texttt{TabPFN-v2} and \texttt{TabICLv2} reflect genuine multi-dimensional subspace sharing beyond 1D binary predictions, and do individual SAE latents align across models? \textbf{Short answer:} \emph{Yes at the subspace level, no at the atomic latent level.}
+
+\paragraph{Covariate-Residualized CKA.}
+Standard Linear CKA \citep{kornblith2019cka} between centered layer matrices $X_c$ and $Y_c$ can be inflated when two classifiers predict the same binary target. We therefore project out a centered covariate matrix $Z_c$ containing ground-truth labels and both models' predicted logits via ordinary least squares before computing CKA:
+\begin{align}
+  R_X &= X_c - Z_c (Z_c^\top Z_c)^{-1} Z_c^\top X_c, \nonumber \\
+  \mathrm{CKA}_{\text{res}}(X, Y; Z) &= \frac{\|R_X^\top R_Y\|_F^2}{\|R_X^\top R_X\|_F\, \|R_Y^\top R_Y\|_F}.
+  \label{eq:cka_res}
+\end{align}
+Simply put, $\mathrm{CKA}_{\text{res}}$ measures how strongly the two architectures align \emph{orthogonal} to their 1D output predictions. For individual dictionary units, we compute 200-permutation null-corrected Mean Maximum Correlation ($\mathrm{ExcessMMC}$) and 100-permutation Hungarian matching ($\mathrm{ExcessHung}$; Eq.~\ref{eq:app_mmc}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_rq3_universality.pdf}
+\caption{\textbf{RQ3 Subspace Convergence Without Atomic Universality.} \textbf{(a)} Cross-model Linear CKA: top values show raw CKA, parentheses show label+logit-residualized $\mathrm{CKA}_{\text{res}}$ ($0.92 \to 0.69$ at readout). \textbf{(b)} Zoomed null-corrected atomic matching at \texttt{L8$\leftrightarrow$ICL-9} and \texttt{L11$\leftrightarrow$ICL-11}: neither \texttt{BatchTopK} nor \texttt{TopK} SAE exceeds untrained \texttt{Random SAE} dashed reference lines.}
+\label{fig:rq3}
+\end{figure*}
+
+Figure~\ref{fig:rq3}(a) shows near-zero alignment in early blocks ($\mathrm{CKA} \le 0.09$) followed by strong readout convergence (\texttt{L11$\leftrightarrow$ICL-11}): raw $\mathrm{CKA}=0.921$, label-residualized $=0.784$, and label+logit-residualized $\mathrm{CKA}_{\text{res}}=\mathbf{0.691}$, demonstrating shared multi-dimensional decision structure beyond 1D logits. Yet zooming into the dictionary scale in Figure~\ref{fig:rq3}(b) shows that trained \texttt{BatchTopK} and \texttt{TopK} latents ($+0.054$ to $+0.137$) \emph{never exceed untrained \texttt{Random SAE}} ($+0.067$ to $+0.168$), whereas raw coordinate neurons correlate strongly ($+0.49$ to $+0.59$). \emph{Takeaway: Cross-model universality is a property of shared low-rank subspaces, not canonical SAE atoms.}
+
+% ===================================================================
+\section{RQ4A: When Can Steering Remove Spurious Shortcuts?}
+\label{sec:rq4a}
+
+\textbf{Question:} Under disjoint calibration/validation/test splits, when does activation steering mitigate a strong spurious shortcut ($\rho=0.90$) without inverting predictions, and why do standard SAEs lag rank-1 steering? \textbf{Short answer:} Rank-1 \texttt{Mean-Diff} succeeds in early/mid \texttt{TabICLv2} \emph{query} streams ($0.66$ Worst-Group AUROC), whereas standard ReLU SAE clamping fails ($0.07$--$0.14$) primarily because non-negative ReLU latents switch off when the shortcut flips sign ($+S \mapsto -S$).
+
+\paragraph{Stream-Matched 3-Split Protocol and Metrics.}
+We partition tables into three disjoint sets: $40$ calibration tables (estimating the spurious-flip direction $v_{\text{flip}}$ and global-centered causal direction $v_{\text{causal}}$; Eq.~\ref{eq:app_vecs}), $60$ validation tables ($30$ spurious + $30$ clean, selecting unit count $m$ and multiplier $\alpha$), and $100$ held-out test tables ($50$ spurious evaluated under $+S$ [ID] and sign-flipped $-S$ [OOD] with fixed context, plus $50$ clean tables). Every target uses an in-stream basis matched to its exact intervention site. We report \textbf{Worst-Group AUROC} and \textbf{Honest Selectivity} ($\mathrm{HonSel}$):
+\begin{align}
+  \mathrm{WorstGrp} &= \min\!\big(\mathrm{AUC}_{\text{ID}},\, \mathrm{AUC}_{\text{OOD}}\big), \nonumber \\
+  \mathrm{HonSel} &= \mathbb{I}[\text{non-inv}]\Big(\Delta\mathrm{AUC}_{\text{OOD}} - \max\!\big(0, -\Delta\mathrm{AUC}_{\text{Clean}}\big)\Big),
+  \label{eq:wg_honsel}
+\end{align}
+where $\Delta\mathrm{AUC}$ is gain over unsteered inference, and validation filters out logit-inverted settings (aggregate $\mathrm{AUC}_{\text{ID}} < 0.50$ or $>20\%$ inverted tables).
+
+To isolate why \texttt{SAE-Clamp} underperforms, let $D_S$ be the top-$m$ spurious-sensitive unit decoder rows, $U_S$ their SVD-orthonormal basis, and $A(\tilde{h}) = \{j \in S : z_j(\tilde{h}) > 0\}$ the active positive subset on sample $\tilde{h}$. We contrast active Gram-decorrelated clamping against bidirectional subspace projection (full 4-way bridge in Appendix~\ref{app:math}):
+\begin{align}
+  \textbf{Clamp-Orth:}\;& \tilde{h}' = \tilde{h} - \alpha D_A^\top(D_A D_A^\top \!+\! \lambda I)^{-1} z_A(\tilde{h}), \nonumber \\
+  \textbf{SAE-QR-Proj:}\;& \tilde{h}' = \tilde{h} - \alpha (\tilde{h}^\top U_S^\top) U_S.
+  \label{eq:sae_bridge}
+\end{align}
+Both operators remove decoder overlap ($\|D_{\text{eff}}\|_2^2 = 1$), so any gap between them isolates \emph{one-sided ReLU gating} ($z_A > 0$) versus \emph{two-sided linear projection}.
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{RQ4A Held-Out Test Spurious Debiasing (Validation-Selected, 100 Held-Out Test Tables).} Unsteered baselines give $\mathrm{WorstGrp}=0.033$ (\texttt{TabPFN-v2}, $\mathrm{Clean}=0.921$) and $0.029$ (\texttt{TabICLv2}, $\mathrm{Clean}=0.928$); input-level oracle $S$-neutralization reaches $0.940$ and $0.920$. \textbf{$|\cos|$}: causal--spurious alignment; \textbf{$\Delta\text{WG}$}: gain over unsteered (pp); \textbf{Clean (Ret.)}: clean AUROC and retention ratio; \textbf{HonSel}: net OOD gain minus clean drop (Eq.~\ref{eq:wg_honsel}). Bold + \colorbox{winGreen}{green} highlights best clean-preserving Worst-Group AUROC ($\ge 0.35$); \colorbox{warnRed}{red} (`$\dagger$') marks destructive clean collapse.}
+\label{tab:rq4a}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llcccccc}
+\toprule
+\textbf{Target (Stream)} & \textbf{Method ($m, \alpha$)} & \textbf{$|\cos|$ [95\% CI]} & \textbf{$\|D\|_2^2$} & \textbf{WorstGrp [95\% CI]} & \textbf{$\Delta$WG (pp)} & \textbf{Clean (Ret.)} & \textbf{HonSel} \\
+\midrule
+\multicolumn{8}{l}{\textit{(A) Stream-Matched Target Comparison Across Architectures and Scopes}} \\
+\texttt{TabPFN L5} (query)      & \texttt{Mean-Diff} ($1, 0.50$)   & $0.89$ $[.80,.94]$ & $1.00$ & $0.033$ $[.017,.053]$ & $+0.0$  & $0.921$ ($1.00$) & $+0.000$ \\
+\texttt{TabPFN L5} (q-cells)    & \texttt{SAE-Clamp} ($32, 1.25$)  & $0.57$ $[.41,.68]$ & $2.92$ & $0.284$ $[.239,.332]$ & $+25.1$ & $0.748$ ($0.81$) & $+0.079$ \\
+\texttt{TabPFN L11} (query)     & \texttt{SAE-QR-Proj} ($32, 1.00$)& $0.94$ $[.92,.95]$ & $1.00$ & $0.057$ $[.033,.085]$ & $+2.4$  & $0.908$ ($0.99$) & $+0.012$ \\
+\texttt{TabPFN L11} (query)     & \texttt{PCA} ($32, 1.00$)$^\dagger$ & $0.94$ $[.92,.95]$ & $1.00$ & $0.471$ $[.399,.545]$ & $+43.8$ & \cellcolor{warnRed}$0.613^\dagger$ ($0.67$) & $+0.130$ \\
+\texttt{TabICLv2 ROW} (full)    & \texttt{Mean-Diff} ($1, 1.00$)   & $0.50$ $[.33,.61]$ & $1.00$ & $0.032$ $[.017,.050]$ & $+0.3$  & $0.923$ ($1.00$) & $-0.002$ \\
+\texttt{TabICLv2 ROW} (query)   & \texttt{Mean-Diff} ($1, 1.00$)   & $0.07$ $[.00,.17]$ & $1.00$ & \cellcolor{winGreen}$\mathbf{0.564}$ $[.485,.638]$ & \cellcolor{winGreen}$+53.5\;\blacktriangle$ & $0.830$ ($0.90$) & $+0.437$ \\
+\texttt{TabICLv2 ICL-5} (query) & \texttt{Mean-Diff} ($1, 1.00$)   & $0.20$ $[.10,.26]$ & $1.00$ & \cellcolor{winGreen}$\mathbf{0.660}$ $[.582,.736]$ & \cellcolor{winGreen}$+63.0\;\blacktriangle$ & $0.867$ ($0.94$) & $+0.570$ \\
+\texttt{TabICLv2 ICL-9} (query) & \texttt{Mean-Diff} ($1, 1.00$)   & $0.67$ $[.60,.70]$ & $1.00$ & \cellcolor{winGreen}$\mathbf{0.653}$ $[.573,.730]$ & \cellcolor{winGreen}$+62.4\;\blacktriangle$ & $0.883$ ($0.95$) & $+0.579$ \\
+\texttt{TabICLv2 ICL-11} (query)& \texttt{Mean-Diff} ($1, 1.00$)   & $0.91$ $[.88,.92]$ & $1.00$ & \cellcolor{winGreen}$\mathbf{0.407}$ $[.327,.488]$ & \cellcolor{winGreen}$+37.7\;\blacktriangle$ & $0.885$ ($0.95$) & $+0.335$ \\
+\midrule
+\multicolumn{8}{l}{\textit{(B) Four-Way SAE Mechanistic Bridge on Mid/Late \texttt{TabICLv2} Query Streams}} \\
+\texttt{TabICLv2 ICL-5} (query) & \texttt{SAE-Clamp} ($32, 1.25$)  & $0.20$ $[.10,.26]$ & $4.02$ & $0.072$ $[.045,.103]$ & $+4.2$  & $0.918$ ($0.99$) & $+0.032$ \\
+\texttt{TabICLv2 ICL-5} (query) & \texttt{Clamp-Orth} ($32, 1.25$) & $0.20$ $[.10,.26]$ & $1.00$ & $0.046$ $[.025,.070]$ & $+1.7$  & $0.923$ ($1.00$) & $+0.012$ \\
+\texttt{TabICLv2 ICL-5} (query) & \texttt{SAE-QR-Proj} ($32, 1.00$)& $0.20$ $[.10,.26]$ & $1.00$ & \cellcolor{winGreen}$\mathbf{0.392}$ $[.330,.452]$ & \cellcolor{winGreen}$+36.3\;\blacktriangle$ & $0.794$ ($0.86$) & $+0.229$ \\
+\texttt{TabICLv2 ICL-5} (query) & \texttt{Rand-Proj} ($32, 1.25$)  & $0.20$ $[.10,.26]$ & $1.00$ & $0.030$ $[.017,.046]$ & $+0.1$  & $0.926$ ($1.00$) & $+0.000$ \\
+\cmidrule(lr){1-8}
+\texttt{TabICLv2 ICL-9} (query) & \texttt{SAE-Clamp} ($32, 1.00$)  & $0.67$ $[.60,.70]$ & $3.13$ & $0.142$ $[.104,.185]$ & $+11.3$ & $0.919$ ($0.99$) & $+0.104$ \\
+\texttt{TabICLv2 ICL-9} (query) & \texttt{Clamp-Orth} ($4, 1.25$)  & $0.67$ $[.60,.70]$ & $1.00$ & $0.059$ $[.038,.082]$ & $+3.0$  & $0.921$ ($0.99$) & $+0.023$ \\
+\texttt{TabICLv2 ICL-9} (query) & \texttt{SAE-QR-Proj} ($32, 1.00$)& $0.67$ $[.60,.70]$ & $1.00$ & \cellcolor{winGreen}$\mathbf{0.498}$ $[.431,.562]$ & \cellcolor{winGreen}$+46.8\;\blacktriangle$ & $0.859$ ($0.93$) & $+0.400$ \\
+\texttt{TabICLv2 ICL-9} (query) & \texttt{Rand-Proj} ($32, 0.75$)  & $0.67$ $[.60,.70]$ & $1.00$ & $0.029$ $[.016,.044]$ & $-0.1$  & $0.927$ ($1.00$) & $-0.001$ \\
+\bottomrule
+\multicolumn{8}{l}{\footnotesize $^\dagger$Non-selective erasure: removing $32$ PCs lifts WorstGrp only by dropping Clean AUROC $-30.7$ pp ($18\%$ tables invert).}
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_rq4a_spurious_steering.pdf}
+\caption{\textbf{RQ4A Stream-Matched Debiasing and 4-Way SAE Bridge.} \textbf{(a)} Causal--spurious alignment $|\cos|$ vs.\ held-out \texttt{Mean-Diff} Worst-Group AUROC (95\% CIs): query-only \texttt{ROW (qry)} succeeds ($0.564$) while symmetric context+query \texttt{ROW (full)} fails ($0.032$). \textbf{(b)} Removing decoder overlap in active \texttt{Clamp-Orth} fails to lift Worst-Group AUROC ($\le 0.059$), whereas two-sided \texttt{SAE-QR} jumps to $0.392$--$0.498$.}
+\label{fig:rq4a}
+\end{figure*}
+
+\paragraph{Results.}
+Table~\ref{tab:rq4a} and Figure~\ref{fig:rq4a} yield three diagnostic takeaways. First, \textbf{stream matching and absence of self-repair jointly govern steering}: in \texttt{TabICLv2}, query-only rank-1 \texttt{Mean-Diff} lifts Worst-Group AUROC from $0.029$ to $0.564$ at \texttt{ROW (query)} and peaks at \textbf{$0.660$} (\texttt{ICL-5}) and \textbf{$0.653$} (\texttt{ICL-9}) before dropping to $0.407$ as readout collinearity rises ($|\cos|=0.91$). By contrast, symmetric context+query calibration at \texttt{ROW (full)} fails ($0.032$) because subtracting $S$ equally from context and query rows cannot fix asymmetric query-only shift. In \texttt{TabPFN-v2}, feature-cell self-repair blocks \texttt{L5 (query)} ($0.033$) and collinearity ($0.94$) blocks clean-preserving methods at \texttt{L11} ($\le 0.057$; \texttt{PCA-32} reaches $0.471$ only by collapsing Clean AUROC to $0.613$). Second, Part~(B) proves \textbf{one-sided ReLU sign blindness}: active Gram-decorrelated \texttt{Clamp-Orth} remains stuck at $0.046$--$0.059$, whereas two-sided \texttt{SAE-QR-Proj} jumps to $0.392$--$0.498$ because ReLU latents calibrated on $+S$ turn off ($z_j=0$) when test queries flip to $-S$. Third, over-steering ($\alpha=1.25$) inverts logits on $63/240$ validation configurations, and \textbf{even $\alpha=1.00$ flags $9/240$ inversions} (Table~\ref{tab:app_inv}), making explicit validation filtering essential.
+
+% ===================================================================
+\section{RQ4B: Zero-Shot Real-World Transfer on OpenML-CC18}
+\label{sec:rq4b}
+
+\textbf{Question:} Do low-rank compression and synthetic-trained SAEs transfer zero-shot to real tabular benchmarks when compared against a strictly leak-free in-domain PCA baseline? \textbf{Short answer:} \emph{Yes at late/readout layers, no at early high-dispersion layers.}
+
+We evaluate $12$ OpenML-CC18 binary tasks ($4$--$60$ features, train-only categorical encoding, strict caps $N_{\text{tr}} \le 512, N_{\text{te}} \le 128$) across $5$ stratified seeds ($60$ runs). To avoid any test-set leakage, our fair in-domain baseline (\textbf{\texttt{Train-Fit Per-Dataset PCA-32}}) extracts 4-fold out-of-fold query activations strictly within each training split $\mathcal{D}_{\text{train}}$ (Eq.~\ref{eq:app_oof}) and fits both its standardizer and PCA axes without touching $\mathcal{D}_{\text{test}}$.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig6_rq4b_openml_validation.pdf}
+\caption{\textbf{RQ4B Real-World OpenML-CC18 Validation (12 Datasets $\times$ 5 Stratified Splits).} \textbf{(a)} Cross-dataset mean $\pm$ SD $\mathrm{eRank}$ confirms low-rank readout compression on real tables (e.g., 60-feature \texttt{sonar} compresses to $\mathrm{eRank}=2.50$ at \texttt{TabPFN L11}). \textbf{(b)} Per-dataset Loss Recovered gap ($\mathrm{Zero\text{-}Shot\ SAE} - \mathrm{Train\text{-}Fit\ PCA\text{-}32}$): readout layers cluster tightly around zero (near-parity in NLL/LR: \texttt{PFN L11} $p_{\text{nll}}=0.18$, $\Delta\text{AUC}=+0.0007$, $p_{\text{auc}}=0.047$; \texttt{ICL-9} $p_{\text{nll}}=0.98$), whereas early \texttt{TabICLv2 ROW} lags by $-26.4$ pp median LR ($p_{\text{nll}}<0.001$).}
+\label{fig:rq4b}
+\end{figure*}
+
+Figure~\ref{fig:rq4b} and Table~\ref{tab:app_openml} confirm that real datasets follow the same spectral funnel as synthetic SCMs. At compressed late/readout layers ($k=32$), zero-shot synthetic SAEs match leak-free \texttt{Train-Fit PCA-32} in Loss Recovered without seeing a single real table: \textbf{\texttt{TabPFN L11}} ($99.6\%$ vs.\ $99.9\%$ median LR, Wilcoxon $p_{\text{nll}}=0.183$, $p_{\text{lr}}=0.115$), \textbf{\texttt{TabICLv2 ICL-9}} ($100.0\%$ vs.\ $99.8\%$, $p_{\text{nll}}=0.984$), and \textbf{\texttt{TabICLv2 ICL-11}} ($99.6\%$ vs.\ $99.8\%$, $p_{\text{nll}}=0.609$). Mild shrinkage denoising ($\mathrm{LR} > 1$) appears on $3$--$6/12$ datasets for zero-shot SAEs and $2$--$5/12$ datasets for \texttt{Train-Fit PCA-32}. At early high-dispersion \texttt{TabICLv2} layers, however, real-world schema shifts degrade zero-shot SAEs relative to dataset-specific \texttt{Train-Fit PCA-32} (\texttt{ROW}: $67.1\%$ vs.\ $93.5\%$ median LR, $p_{\text{nll}}=0.0005$; \texttt{ICL-1}: $85.9\%$ vs.\ $98.3\%$, $p_{\text{nll}}=0.0005$).
+
+% ===================================================================
+\section{Discussion, Practical Recommendations, and Limitations}
+\label{sec:discussion}
+
+\paragraph{Practical Verdict: Do TFMs Need SAEs?}
+\textbf{No as a default.} Because single-task Bayesian inference compresses late TFM representations onto low-dispersion manifolds ($\mathrm{PR} \approx 1.8$--$3.6$), practitioners auditing or steering TFMs should start with orthogonal linear baselines---\texttt{TopK-PCA} for sparse probing, \texttt{PCA-$k$} for readout reconstruction, and validation-filtered rank-1 \texttt{Mean-Diff} for query-stream debiasing---which avoid feature splitting, dead latents, and ReLU sign blindness. Overcomplete SAEs are warranted specifically when hunting \emph{localized early anomaly/missingness detectors} or reconstructing \emph{high-dispersion intermediate layers} ($\mathrm{PR} > k$).
+
+\paragraph{Limitations.}
+Our experiments focus on binary classification with $F=10$ synthetic features ($N_{\text{tr}}=128, N_{\text{te}}=32$) and $12$ OpenML-CC18 tasks capped at $N_{\text{tr}} \le 512$ across \texttt{TabPFN-v2} and \texttt{TabICLv2}; regression, multi-class targets, and long-context successors (\texttt{TabPFN-2.5}, \texttt{TabDPT}, \texttt{LimiX-2M}) remain important next steps. While \textbf{RQ1} ($3$ seeds) and \textbf{RQ4B} ($5$ splits) quantify multi-run variance, \textbf{RQ2/RQ3/RQ4A} use a single dictionary seed ($42$, $E=8$) with deterministic \texttt{n\_estimators=1} inference, and Ghost-ReLU \texttt{AuxK} remains an empirical heuristic that still leaves unused capacity at tight $k=8$ budgets.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Pretrained Tabular Foundation Models organize predictive computation around low-dispersion subspaces rather than high-capacity LLM-style superposition. Matching dictionary complexity to intrinsic spectral dispersion yields clearer mechanistic diagnoses and simpler, more reliable interventions for tabular in-context learning.
+
+\clearpage
+\bibliography{references}
+
+% ===================================================================
+\clearpage
+\onecolumn
+\appendix
+
+\section{Notation Glossary and Complete Mathematical Formulations}
+\label{app:math}
+
+Table~\ref{tab:app_glossary} summarizes all recurring acronyms and symbols. Below we record the complete mathematical operators abbreviated in Section~\ref{sec:setup}--\ref{sec:rq4b}.
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Glossary of Key Notation, Metrics, and Method Names.}}
+\label{tab:app_glossary}
+\small
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{llp{9.2cm}}
+\toprule
+\textbf{Term / Symbol} & \textbf{Full Name} & \textbf{Concise Meaning} \\
+\midrule
+\texttt{BTK} / \texttt{TopK} & BatchTopK / TopK SAE & Overcomplete sparse autoencoders ($M = Ed$ atoms, locked JumpReLU threshold $\theta^\star$ vs.\ per-sample top-$k$). \\
+\texttt{TopK-PCA} & Sparsity-Matched PCA & Train-fitted orthogonal PCA keeping the $k$ largest-magnitude projections per sample ($L_0 \equiv k$). \\
+$\mathrm{EV}$, $L_0$, Dead\% & SAE Health Metrics & Fraction of activation variance explained ($\mathrm{EV}$), mean active latents per row ($L_0$), and latents firing $0$ times on eval. \\
+$\mathrm{eRank}$, $\mathrm{PR}$ & Effective Rank, Part.\ Ratio & Shannon spectral entropy rank ($\exp H(p)$) vs.\ dominant mode concentration ($1/\sum_i p_i^2$). \\
+$\mathrm{LR}$ & Causal Loss Recovered & $(\mathrm{NLL}(\mu_{\text{tr}}) - \mathrm{NLL}(\hat{H})) / (\mathrm{NLL}(\mu_{\text{tr}}) - \mathrm{NLL}(H_{\text{clean}}))$; $\mathrm{LR}>1$ indicates mild shrinkage denoising. \\
+$\mathrm{CKA}_{\text{res}}$ & Residualized Linear CKA & Cross-model Linear CKA after OLS projection orthogonal to ground-truth labels and both models' logits. \\
+$\mathrm{ExcessMMC/Hung}$ & Null-Corrected Universality & Mean Max Correlation / top-256 Hungarian correlation minus 200- / 100-permutation row-shuffled null mean. \\
+$\mathrm{WorstGrp}$, $\mathrm{HonSel}$ & Debiasing Metrics & $\min(\mathrm{AUC}_{\text{ID}}, \mathrm{AUC}_{\text{OOD}})$ and net OOD AUROC gain minus clean AUROC drop (zeroed if logit-inverted). \\
+\texttt{Clamp-Orth} / \texttt{SAE-QR} & SAE Bridge Operators & Active Gram-inverse ReLU clamping ($z_A > 0$) vs.\ bidirectional SVD-orthonormal subspace projection. \\
+\texttt{Train-Fit PCA-32} & Leak-Free In-Domain PCA & Per-dataset standardizer + PCA fit strictly on 4-fold out-of-fold training query activations (zero test access). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{TFM Posterior Predictive Stream \& Global RMS Standardization.}
+Given context $\mathcal{D}_{\text{ctx}} = \{(x_i, y_i)\}_{i=1}^{N_{\text{tr}}}$ and queries $\{x_{N_{\text{tr}}+q}\}_{q=1}^{N_{\text{te}}}$, a TFM approximates $p_\theta(y_q \mid x_{N_{\text{tr}}+q}, \mathcal{D}_{\text{ctx}}) \approx \int p(y_q \mid x_{N_{\text{tr}}+q}, \phi)p(\phi \mid \mathcal{D}_{\text{ctx}})\,\mathrm{d}\phi$ over a 2D cell grid $H^{(\ell)}_{\text{PFN}} \in \mathbb{R}^{(N_{\text{tr}}+N_{\text{te}})\times(G+1)\times 192}$ ($G=16$ grouped feature slots) or a 1D row stream $H^{(\ell)}_{\text{ICL}} \in \mathbb{R}^{(N_{\text{tr}}+N_{\text{te}})\times 512}$. Training activations $\{h_i\}_{i=1}^{N_{\text{tr}}^{\text{act}}}$ define the global RMS standardizer:
+\begin{equation}
+  \tilde{h} = \frac{h - \mu_{\text{tr}}}{\sigma_{\text{tr}}},
+  \qquad
+  \sigma_{\text{tr}} = \sqrt{\frac{1}{N_{\text{tr}}^{\text{act}}\, d}\sum_{i=1}^{N_{\text{tr}}^{\text{act}}} \|h_i - \mu_{\text{tr}}\|_2^2}.
+  \label{eq:app_rms}
+\end{equation}
+
+\paragraph{SAE Variants and Continuous Ghost-ReLU AuxK.}
+Per-sample \texttt{TopK} uses $z(\tilde{h}) = \mathrm{TopK}(\mathrm{ReLU}(a(\tilde{h})), k)$, while soft \texttt{ReLU-L1} minimizes $\|\tilde{h} - \hat{\tilde{h}}\|_2^2 + \lambda \|\mathrm{ReLU}(a(\tilde{h}))\|_1$. For \texttt{TopK} and \texttt{BatchTopK}, top-$k_{\text{aux}}$ ($k_{\text{aux}}=d/2$) dead latents $\mathcal{I}_{\text{dead}}(\tilde{h})$ (inactive for $2.0$ epochs) are selected from \emph{unrectified} pre-activations $a(\tilde{h})$ and revived via continuous $C^1$ Ghost-ReLU ($\epsilon=10^{-3}, \alpha_{\text{aux}}=1/32$, detached residual $e_\perp = \mathrm{sg}(\tilde{h}-\hat{\tilde{h}})$):
+\begin{equation}
+  g_\epsilon(u) = \begin{cases} u + \epsilon, & u > 0, \\ \epsilon / (1 - u), & u \le 0, \end{cases}
+  \qquad
+  \mathcal{L}_{\text{total}} = \|\tilde{h} - \hat{\tilde{h}}\|_2^2 + \alpha_{\text{aux}}\big\|e_\perp - W_{\text{dec}}^\top z_{\text{aux}}(\tilde{h})\big\|_2^2,
+  \quad
+  z_{\text{aux}, j}(\tilde{h}) = g_\epsilon(a_j(\tilde{h}))\,\mathbb{I}[j \in \mathcal{I}_{\text{dead}}(\tilde{h})].
+  \label{eq:app_auxk}
+\end{equation}
+
+\paragraph{Tie-Aware Mann--Whitney AUROC, Single-Unit Ablation, and Universality.}
+Exact tie-aware AUROC over positive/negative index sets $P, N$ is $\frac{1}{|P||N|}\sum_{i \in P}\sum_{j \in N}(\mathbb{I}[\hat{p}_i > \hat{p}_j] + \tfrac{1}{2}\mathbb{I}[\hat{p}_i = \hat{p}_j])$ with $B=500$ table-cluster bootstrap resamples. Residual-preserving single-unit ablation (\textbf{RQ2B}) removes unit $u$ without adding reconstruction error, evaluated with Gini concentration $G(\Delta)$ across $U=32$ units:
+\begin{equation}
+  \hat{h}^{(-u)}_{\text{SAE}} = h - \sigma_{\text{tr}}\, z_u(\tilde{h})\, d_u,
+  \qquad
+  \hat{h}^{(-u)}_{\text{orth}} = h - \langle h - \mu_{\text{tr}}, v_u\rangle v_u,
+  \qquad
+  G(\Delta) = \frac{\sum_{i=1}^U \sum_{j=1}^U |\Delta_i - \Delta_j|}{2 U \sum_{i=1}^U \Delta_i}.
+  \label{eq:app_ablation}
+\end{equation}
+Given cross-model absolute Pearson correlations $C_{ij} = |r(A_{:,i}, B_{:,j})|$, symmetric Mean Maximum Correlation is:
+\begin{equation}
+  \mathrm{MMC}_{\text{sym}}(A, B) = \tfrac{1}{2}\!\left(\frac{1}{M_A}\sum_{i=1}^{M_A} \max_j C_{ij} + \frac{1}{M_B}\sum_{j=1}^{M_B} \max_i C_{ij}\right),
+  \qquad
+  \mathrm{ExcessMMC} = \mathrm{MMC}_{\text{sym}}(A, B) - \mathbb{E}_{\pi}[\mathrm{MMC}_{\text{sym}}(A, \pi B)].
+  \label{eq:app_mmc}
+\end{equation}
+
+\paragraph{Steering Calibration Vectors, 4-Way SAE Bridge, and 4-Fold OOF OpenML PCA.}
+On $40$ calibration tables, context-invariant query counterfactuals define:
+\begin{equation}
+  v_{\text{flip}} = \frac{1}{N_{\text{cal}}}\sum_{i=1}^{N_{\text{cal}}}\big(h_i^{\text{id}} - h_i^{\text{ood}}\big),
+  \qquad
+  v_{\text{causal}} = \frac{1}{N_{\text{cal}}}\sum_{i=1}^{N_{\text{cal}}}(2y_i - 1)\big(h_i^{\text{neu}} - \bar{h}^{\text{neu}}\big).
+  \label{eq:app_vecs}
+\end{equation}
+Alongside \texttt{Clamp-Orth} and \texttt{SAE-QR-Proj} (Eq.~\ref{eq:sae_bridge}), raw \texttt{SAE-Clamp} applies $\tilde{h}' = \tilde{h} - \alpha \sum_{j \in A(\tilde{h})} z_j(\tilde{h}) d_j$ and rank-matched \texttt{Rand-Proj} applies $\tilde{h}' = \tilde{h} - \alpha (\tilde{h}^\top U_{\text{rand}}^\top) U_{\text{rand}}$. Finally, for each OpenML dataset $d$ and seed $s$, 4-fold out-of-fold training query activations are extracted strictly inside $\mathcal{D}_{\text{train}}^{(d,s)} = \bigsqcup_{f=1}^4 \mathcal{D}_{\text{tr}, f}^{(d,s)}$:
+\begin{equation}
+  H_{\text{tr-oof}}^{(d,s)} = \bigoplus_{f=1}^{4} \phi_\ell\!\Big(X_{\text{tr}, f}^{(d,s)} \;\Big|\; \mathcal{D}_{\text{train}}^{(d,s)} \setminus \mathcal{D}_{\text{tr}, f}^{(d,s)}\Big).
+  \label{eq:app_oof}
+\end{equation}
+
+% ===================================================================
+\section{SCM Attribute Prevalences, SAE Health, and Secondary Baselines}
+\label{app:rq1_details}
+
+Table~\ref{tab:app_attrs} lists held-out prevalences for all $14$ SCM attributes. Table~\ref{tab:app_rq1_health} reports complete SAE dictionary health ($\mathrm{EV}$, locked eval $L_0$, dead-latent percentage) and all secondary probing baselines omitted from Table~\ref{tab:rq1} for clarity (full $k_p \in \{1..32\}$ curves are archived in supplementary CSV \texttt{rq1\_v2\_summary\_table.csv}).
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Ground-Truth Structural Attributes and Held-Out Evaluation Prevalences ($12{,}800$ Query Rows).}}
+\label{tab:app_attrs}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{l>{\raggedright\arraybackslash}p{5.8cm}c>{\raggedright\arraybackslash}p{5.7cm}}
+\toprule
+\textbf{Group} & \textbf{Attribute Name} & \textbf{Pos.\ \%} & \textbf{Generative Definition} \\
+\midrule
+Table Dense (7) & \texttt{is\_linear} / \texttt{is\_poly} / \texttt{is\_tree} / \texttt{is\_xor} & $25.0$ each & Balanced cyclic SCM functional regime \\
+Table Dense (7) & \texttt{has\_missing} / \texttt{has\_outliers} / \texttt{has\_spurious} & $34.5 / 31.3 / 39.3$ & Table-level corruption / spurious shortcut flags \\
+Row Std (3)     & \texttt{row\_has\_missing} / \texttt{row\_has\_outlier} / \texttt{row\_y\_true} & $29.3 / 11.8 / 48.9$ & Any NaN, any $|X_{ij}|>4.5$, true label $Y=1$ \\
+Row Rare (4)    & \texttt{row\_extreme\_outlier} / \texttt{row\_multi\_corrupt} & $9.3 / 21.7$ & $|X_{ij}| > 7.5$; at least $2$ missing/outlier entries \\
+Row Rare (4)    & \texttt{row\_xor\_pos} / \texttt{row\_spurious\_strong} & $12.8 / 8.8$ & $\text{regime}=\text{xor}\wedge Y=1$; spurious $|X_{i,\text{spur}}|>1.25$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{\textbf{RQ1 Complete SAE Dictionary Health ($E=8, k=32$, 3-Seed Mean) and Secondary Probing Baselines (\texttt{all14} AUROC).} \textbf{EV}: explained variance; \textbf{Ret.\%}: $\mathrm{TopK\text{-}PCA}_{k_{32}} / \mathrm{Dense\text{-}PCA}_{k_{32}}$ retention.}
+\label{tab:app_rq1_health}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{ll cccc cccc ccc}
+\toprule
+ & & \multicolumn{4}{c}{\textbf{SAE Health ($E=8, k=32$)}} & \multicolumn{4}{c}{\textbf{Secondary Baselines ($k_p=1$)}} & \multicolumn{3}{c}{\textbf{Multi-Unit ($k_p=32$)}} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-10}\cmidrule(lr){11-13}
+\textbf{Model} & \textbf{Layer} & \textbf{EV} & \textbf{$L_0$} & \textbf{BTK\%} & \textbf{TopK\%} & \textbf{TopK} & \textbf{Rand} & \textbf{ICA-64} & \textbf{Raw} & \textbf{Trunc} & \textbf{Dense} & \textbf{Ret.\%} \\
+\midrule
+\texttt{TabPFN-v2} & \texttt{L0}     & $0.994$ & $34.0$ & $5.3$  & $13.3$ & $0.632$ & $0.608$ & $0.566$ & $\mathbf{0.649}$ & $0.686$ & $0.698$ & $98.8$ \\
+\texttt{TabPFN-v2} & \texttt{L2}     & $0.997$ & $32.6$ & $22.1$ & $47.2$ & $0.656$ & $0.590$ & $0.641$ & $\mathbf{0.696}$ & $0.829$ & $0.839$ & $99.7$ \\
+\texttt{TabPFN-v2} & \texttt{L5}     & $0.987$ & $32.2$ & $6.8$  & $8.7$  & $0.625$ & $0.588$ & $0.627$ & $\mathbf{0.696}$ & $0.843$ & $0.895$ & $97.8$ \\
+\texttt{TabPFN-v2} & \texttt{L8}     & $0.984$ & $32.5$ & $6.8$  & $10.7$ & $0.661$ & $0.602$ & $0.636$ & $0.712$          & $0.853$ & $0.889$ & $98.2$ \\
+\texttt{TabPFN-v2} & \texttt{L11}    & $0.986$ & $32.2$ & $13.6$ & $17.7$ & $0.620$ & $0.592$ & $0.629$ & $0.696$          & $0.835$ & $0.875$ & $97.9$ \\
+\midrule
+\texttt{TabICLv2}  & \texttt{ROW}    & $0.855$ & $33.3$ & $0.6$  & $0.9$  & $0.583$ & $0.529$ & $0.694$ & $\mathbf{0.785}$ & $0.869$ & $0.917$ & $97.4$ \\
+\texttt{TabICLv2}  & \texttt{ICL-1}  & $0.838$ & $33.6$ & $0.1$  & $0.2$  & $0.574$ & $0.531$ & $\mathbf{0.750}$ & $0.723$ & $0.837$ & $0.915$ & $96.5$ \\
+\texttt{TabICLv2}  & \texttt{ICL-5}  & $0.778$ & $34.2$ & $0.0$  & $0.0$  & $0.548$ & $0.521$ & $0.657$ & $\mathbf{0.660}$ & $0.704$ & $0.875$ & $91.4$ \\
+\texttt{TabICLv2}  & \texttt{ICL-9}  & $0.796$ & $34.7$ & $0.0$  & $0.0$  & $0.585$ & $0.549$ & $0.662$ & $0.689$          & $0.840$ & $0.903$ & $96.9$ \\
+\texttt{TabICLv2}  & \texttt{ICL-11} & $0.886$ & $34.5$ & $0.0$  & $0.1$  & $0.598$ & $0.569$ & $0.645$ & $\mathbf{0.737}$ & $0.875$ & $0.905$ & $97.7$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ===================================================================
+\section{RQ4A Empirical Logit-Inversion Summary Across \texorpdfstring{$\alpha$}{alpha}}
+\label{app:steering_inv}
+
+Table~\ref{tab:app_inv} reports exact logit-inversion counts across all $240$ validation configurations per steering multiplier $\alpha$, demonstrating why $\alpha \le 1.0$ cannot be assumed inversion-free without validation filtering.
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Empirical Validation and Test Logit-Inversion Counts Across Steering Multipliers $\alpha$.}}
+\label{tab:app_inv}
+\small
+\setlength{\tabcolsep}{7pt}
+\begin{tabular}{ccccccc}
+\toprule
+\textbf{Multiplier $\alpha$} & \textbf{Val Configs} & \textbf{Val $\mathrm{AUC}_{\text{ID}} < 0.50$} & \textbf{Val Flagged Inverted (\%)} & \textbf{Test Eval Configs} & \textbf{Test Flagged Inverted} \\
+\midrule
+$0.50$ & $240$ & $0$  & $0$ ($0.0\%$)                 & $136$ & $0$ \\
+$0.75$ & $240$ & $0$  & $0$ ($0.0\%$)                 & $140$ & $0$ \\
+$1.00$ & $240$ & $2$  & \cellcolor{winAmber}$9$ ($3.8\%$)  & $133$ & $2$ \\
+$1.25$ & $240$ & $55$ & \cellcolor{warnRed}$63$ ($26.3\%$) & $136$ & $37$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ===================================================================
+\section{Compact Highlighted OpenML-CC18 Per-Dataset Summary}
+\label{app:openml}
+
+Table~\ref{tab:app_openml} consolidates 5-seed split sizes, Clean AUROC, and zero-shot $k=32$ Loss Recovered vs.\ leak-free 4-fold OOF \texttt{Train-Fit Per-Dataset PCA-32} across all $12$ OpenML-CC18 tasks.
+
+\begin{table}[h]
+\centering
+\caption{\textbf{OpenML-CC18 Per-Dataset Summary (12 Datasets $\times$ 5 Stratified Splits, $k=32$).} Bold marks the higher Loss Recovered in each pairwise comparison (\textbf{ZS-SAE} vs.\ \textbf{Train-PCA}); \colorbox{winGreen}{green} highlights tasks where zero-shot SAE matches within $0.5$ pp or beats \texttt{Train-Fit PCA-32}; `$^*$' indicates mild shrinkage denoising ($\mathrm{LR} > 1$).}
+\label{tab:app_openml}
+\footnotesize
+\setlength{\tabcolsep}{2.9pt}
+\begin{tabular}{lrc cc ccc ccc cc}
+\toprule
+ & & & \multicolumn{2}{c}{\textbf{Clean AUROC}} & \multicolumn{3}{c}{\textbf{TabPFN-v2 L11 LR ($k=32$)}} & \multicolumn{3}{c}{\textbf{TabICLv2 ICL-9 LR ($k=32$)}} & \multicolumn{2}{c}{\textbf{ICL ROW LR}} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}\cmidrule(lr){12-13}
+\textbf{Dataset} & \textbf{$F$} & \textbf{$N_{\text{tr}}/N_{\text{te}}$} & \textbf{PFN} & \textbf{ICL} & \textbf{ZS-SAE} & \textbf{Tr-PCA} & \textbf{$\Delta$ (pp)} & \textbf{ZS-SAE} & \textbf{Tr-PCA} & \textbf{$\Delta$ (pp)} & \textbf{ZS-SAE} & \textbf{Tr-PCA} \\
+\midrule
+\texttt{credit-g}          & $20$ & $512/128$ & $0.788$ & $0.811$ & $\mathbf{1.006}^*$ & $0.998$          & \cellcolor{winGreen}$+0.8$ & $\mathbf{1.000}^*$ & $0.991$          & \cellcolor{winGreen}$+1.0$ & $0.607$ & $\mathbf{0.914}$ \\
+\texttt{diabetes}          & $8$  & $512/128$ & $0.850$ & $0.854$ & $\mathbf{0.999}$   & $0.998$          & \cellcolor{winGreen}$+0.1$ & $\mathbf{1.017}^*$ & $0.997$          & \cellcolor{winGreen}$+2.0$ & $0.784$ & $\mathbf{0.974}$ \\
+\texttt{spambase}          & $57$ & $512/128$ & $0.968$ & $0.975$ & $0.994$            & $\mathbf{1.000}$ & $-0.5$                     & $\mathbf{1.003}^*$ & $0.998$          & \cellcolor{winGreen}$+0.5$ & $0.839$ & $\mathbf{1.007}^*$ \\
+\texttt{tic-tac-toe}       & $9$  & $512/128$ & $0.990$ & $0.999$ & $\mathbf{1.008}^*$ & $0.999$          & \cellcolor{winGreen}$+0.9$ & $\mathbf{1.000}^*$ & $0.998$          & \cellcolor{winGreen}$+0.3$ & $0.316$ & $\mathbf{0.484}$ \\
+\texttt{ionosphere}        & $34$ & $263/88$  & $0.973$ & $0.984$ & $\mathbf{1.000}^*$ & $1.000$          & \cellcolor{winGreen}$+0.1$ & $\mathbf{1.005}^*$ & $0.998$          & \cellcolor{winGreen}$+0.8$ & $0.664$ & $\mathbf{0.974}$ \\
+\texttt{sonar}             & $60$ & $156/52$  & $0.949$ & $0.966$ & $0.998$            & $\mathbf{1.001}^*$ & \cellcolor{winGreen}$-0.2$ & $0.976$            & $\mathbf{1.000}$ & $-2.4$                     & $0.678$ & $\mathbf{0.823}$ \\
+\texttt{wdbc}              & $30$ & $441/128$ & $0.997$ & $0.998$ & $0.999$            & $\mathbf{1.000}$ & \cellcolor{winGreen}$-0.1$ & $0.999$            & $\mathbf{1.001}^*$ & \cellcolor{winGreen}$-0.2$ & $0.818$ & $\mathbf{0.980}$ \\
+\texttt{kc1}               & $21$ & $512/128$ & $0.816$ & $0.833$ & $0.987$            & $\mathbf{0.994}$ & $-0.7$                     & $0.995$            & $\mathbf{0.995}$ & \cellcolor{winGreen}$0.0$  & $0.657$ & $\mathbf{0.822}$ \\
+\texttt{pc1}               & $21$ & $512/128$ & $0.792$ & $0.883$ & $0.966$            & $\mathbf{0.994}$ & $-2.8$                     & $1.002^*$          & $\mathbf{1.012}^*$ & $-0.9$                     & $0.025$ & $\mathbf{0.511}$ \\
+\texttt{pc3}               & $37$ & $512/128$ & $0.810$ & $0.824$ & $0.988$            & $\mathbf{1.000}$ & $-1.2$                     & $0.975$            & $\mathbf{0.986}$ & $-1.1$                     & $0.478$ & $\mathbf{0.902}$ \\
+\texttt{blood-transfusion} & $4$  & $512/128$ & $0.725$ & $0.725$ & $0.977$            & $\mathbf{1.006}^*$ & $-2.9$                   & $0.930$            & $\mathbf{0.999}$ & $-6.9$                     & $0.829$ & $\mathbf{1.027}^*$ \\
+\texttt{qsar-biodeg}       & $41$ & $512/128$ & $0.918$ & $0.929$ & $0.991$            & $\mathbf{0.999}$ & $-0.9$                     & $0.995$            & $\mathbf{0.997}$ & \cellcolor{winGreen}$-0.3$ & $0.779$ & $\mathbf{0.955}$ \\
+\midrule
+\textbf{Mean / Med.}       & ---  & ---       & $\mathbf{0.881}$ & $\mathbf{0.898}$ & $.993 / .996$ & $\mathbf{.999 / .999}$ & $-0.6 / -0.3$ & $.991 / \mathbf{1.000}$ & $\mathbf{.998} / .998$ & $-0.6 / +0.2$ & $.623 / .671$ & $\mathbf{.865 / .935}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ===================================================================
+\section{Reproducibility Protocol, Disjoint Splits, and Provenance Mapping}
+\label{app:repro}
+
+All numbers and figures derive from a single clean execution on \texttt{NVIDIA L4} (\texttt{Python 3.13.18}, \texttt{PyTorch 2.14.1+cu130}, commit \texttt{7f8df66}, \texttt{git\_dirty=False}), passing automated schema, provenance, and zero-leakage checks ($10/10$ unit tests). Table~\ref{tab:app_splits} maps every stage to its exact disjoint splits.
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Disjoint Split, Seed, and Sample-Count Mapping Across All Experimental Stages.}}
+\label{tab:app_splits}
+\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{l>{\raggedright\arraybackslash}p{3.7cm}c>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{4.1cm}}
+\toprule
+\textbf{Stage} & \textbf{Corpus / Table IDs} & \textbf{Seeds} & \textbf{Key Protocol Parameters} & \textbf{Independence Guarantee} \\
+\midrule
+\textbf{RQ1} Sweep        & Synth $0$--$1599$ tr / $1600$--$1999$ ev & $42$--$44$ & $540$ SAE runs ($50$ ep), $n_{\text{probe}}\!=\!8\text{k}$, $n_{\text{full}}\!=\!12\text{k}$ & Disjoint tables; $B\!=\!500$ cluster CI \\
+\textbf{RQ2} Self-Repair  & Synth $160$ tr means / $80$ ev tables    & $42$       & Per-slot $[16,192]$ (\texttt{PFN}) \& $[1,512]$ (\texttt{ICL}) means & Zero test-batch statistics \\
+\textbf{RQ2A} Patching    & Synth $80$ held-out eval tables          & $42$       & $E\!=\!8$, $k \in \{8,16,32\}$, \texttt{BTK}/\texttt{TopK} vs.\ \texttt{PCA-$k$} & Fixed train-mean denominator \\
+\textbf{RQ2B} Ablation    & Synth $60$ held-out eval tables          & $42$       & $k\!=\!32$, $32$ units/basis, \texttt{random\_sparse\_matched} & Exact removed $L_2^2$ energy match \\
+\textbf{RQ3} Universality & Synth $400$ ev / $2{,}000$ full geom     & $42$       & $n_{\text{probe}}\!=\!16\text{k}$, $200$ MMC / $100$ Hung.\ perms & Label+logit OLS residualized \\
+\textbf{RQ4A} Steering    & Cal $10\text{k}+$; Val $15\text{k}/16\text{k}$; Test $20\text{k}/30\text{k}$ & $42$ & $40$ cal / $60$ val / $100$ test; $160$ in-stream tr & Disjoint 3-split; stream-matched \\
+\textbf{RQ4B} OpenML      & $12$ CC18 tasks ($N_{\text{tr}}\!\le\!512, N_{\text{te}}\!\le\!128$) & $42$--$46$ & $4$-fold OOF \texttt{Train-Fit PCA-$k$}, $k\in\{16,32\}$ & Zero test leakage ($60$ runs) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

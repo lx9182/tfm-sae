@@ -1,0 +1,23 @@
+[project]
+name = "tfm-sae"
+version = "0.1.0"
+description = "Dissecting Tabular Foundation Models (TabPFN-v2 & TabICLv2) with Sparse Autoencoders"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "scikit-learn>=1.5",
+    "pyyaml>=6.0",
+    "tqdm>=4.66",
+    "matplotlib>=3.9",
+    "tabpfn>=2.0",
+    "tabicl>=0.1",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]

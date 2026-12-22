@@ -1,0 +1,269 @@
+{
+  "provenance": {
+    "stage": "rq1",
+    "pipeline_version": "v2.1.0-rigorous",
+    "timestamp_utc": "2026-12-19T13:49:50.464530+00:00",
+    "git_commit": "7f8df66ad64a8110044c1b87eb0087f0a2dbcf21",
+    "git_dirty": false,
+    "git_dirty_file_count": 0,
+    "git_dirty_files": [],
+    "historical_v1_reference_commit": "e2e0c45",
+    "python_version": "3.13.18",
+    "torch_version": "2.14.1+cu130",
+    "device": "cuda",
+    "cuda_device_name": "NVIDIA L4",
+    "config_snapshot": {
+      "seed": 42,
+      "device": "cuda",
+      "paths": {
+        "activation_dir": "outputs/audit_fixes_v1/act_cache_2000",
+        "output_dir": "outputs/v2_rigorous"
+      },
+      "data": {
+        "n_tables": 2000,
+        "n_train": 128,
+        "n_test": 32,
+        "n_features": 10,
+        "train_table_cutoff": 1600
+      },
+      "models": {
+        "tabpfn_v2": {
+          "enabled": true,
+          "layers": [
+            "L0",
+            "L2",
+            "L5",
+            "L8",
+            "L11"
+          ]
+        },
+        "tabicl_v2": {
+          "enabled": true,
+          "layers": [
+            "ROW",
+            "ICL_L1",
+            "ICL_L5",
+            "ICL_L9",
+            "ICL_L11"
+          ]
+        }
+      },
+      "rq1": {
+        "expansions": [
+          4,
+          8
+        ],
+        "ks": [
+          8,
+          16,
+          32
+        ],
+        "relu_l1_coeffs": [
+          0.0003,
+          0.001,
+          0.003
+        ],
+        "seeds": [
+          42,
+          43,
+          44
+        ],
+        "epochs": 50,
+        "batch_size": 1024,
+        "lr": 0.0003,
+        "dead_epochs": 2.0,
+        "ks_probe": [
+          1,
+          2,
+          5,
+          10,
+          20,
+          32
+        ],
+        "n_ica": 64,
+        "cluster_bootstrap_resamples": 500,
+        "canonical_expansion": 8,
+        "canonical_k": 32
+      },
+      "rq2": {
+        "expansion": 8,
+        "seed": 42,
+        "ks": [
+          8,
+          16,
+          32
+        ],
+        "n_patch_tables": 80,
+        "self_repair": {
+          "n_train_mean_tables": 160,
+          "n_eval_tables": 80,
+          "bootstrap_resamples": 5000
+        },
+        "ablation": {
+          "k": 32,
+          "n_tables": 60,
+          "n_units": 32,
+          "layers": {
+            "tabpfn_v2": [
+              "L11"
+            ],
+            "tabicl_v2": [
+              "ICL_L9",
+              "ICL_L11"
+            ]
+          }
+        }
+      },
+      "rq3": {
+        "expansion": 8,
+        "k": 32,
+        "seed": 42,
+        "probe_train_samples": 16000,
+        "n_permutations": 200,
+        "n_hungarian_perms": 100,
+        "hungarian_cap": 256,
+        "pairs": [
+          {
+            "tabpfn_v2": "L8",
+            "tabicl_v2": "ICL_L9"
+          },
+          {
+            "tabpfn_v2": "L11",
+            "tabicl_v2": "ICL_L11"
+          }
+        ]
+      },
+      "rq4a": {
+        "expansion": 8,
+        "k": 32,
+        "seed": 42,
+        "spurious_rho": 0.9,
+        "n_stream_train_tables": 160,
+        "stream_sae_epochs": 35,
+        "calib_base_id": 10000,
+        "n_calib_tables": 40,
+        "val_spur_base_id": 15000,
+        "n_val_spur_tables": 30,
+        "val_clean_base_id": 16000,
+        "n_val_clean_tables": 30,
+        "eval_spur_base_id": 20000,
+        "n_eval_spur_tables": 50,
+        "eval_clean_base_id": 30000,
+        "n_eval_clean_tables": 50,
+        "m_units": [
+          1,
+          4,
+          16,
+          32
+        ],
+        "diagnostic_test_m_units": [
+          4,
+          32
+        ],
+        "alphas_single": [
+          0.5,
+          0.75,
+          1.0,
+          1.25
+        ],
+        "alphas_multi": [
+          0.5,
+          0.75,
+          1.0,
+          1.25
+        ],
+        "max_val_table_inv_frac": 0.2,
+        "bootstrap_resamples": 5000,
+        "targets": [
+          {
+            "model": "tabpfn_v2",
+            "layer": "L5",
+            "scope": "query"
+          },
+          {
+            "model": "tabpfn_v2",
+            "layer": "L11",
+            "scope": "query"
+          },
+          {
+            "model": "tabicl_v2",
+            "layer": "ROW",
+            "scope": "query"
+          },
+          {
+            "model": "tabicl_v2",
+            "layer": "ICL_L5",
+            "scope": "query"
+          },
+          {
+            "model": "tabicl_v2",
+            "layer": "ICL_L9",
+            "scope": "query"
+          },
+          {
+            "model": "tabicl_v2",
+            "layer": "ICL_L11",
+            "scope": "query"
+          },
+          {
+            "model": "tabpfn_v2",
+            "layer": "L5",
+            "scope": "query_all_cells"
+          },
+          {
+            "model": "tabicl_v2",
+            "layer": "ROW",
+            "scope": "all"
+          }
+        ]
+      },
+      "rq4b": {
+        "max_train": 512,
+        "max_test": 128,
+        "split_seeds": [
+          42,
+          43,
+          44,
+          45,
+          46
+        ],
+        "train_oof_folds": 4,
+        "expansion": 8,
+        "seed": 42,
+        "ks": [
+          16,
+          32
+        ],
+        "patch_layers": {
+          "tabpfn_v2": [
+            "L11"
+          ],
+          "tabicl_v2": [
+            "ROW",
+            "ICL_L1",
+            "ICL_L5",
+            "ICL_L9",
+            "ICL_L11"
+          ]
+        }
+      }
+    }
+  },
+  "counts": {
+    "n_trained_sae_runs": 540,
+    "n_unique_trained_sae_configs": 180,
+    "n_random_sae_runs": 180,
+    "n_static_baseline_rows": 100,
+    "n_total_csv_rows": 820,
+    "n_train_tables": 1600,
+    "n_eval_tables": 400
+  },
+  "seed_stability": {
+    "mean_k1_all14_sample_sd_ddof1": 0.00656,
+    "mean_k1_all14_pop_sd_ddof0": 0.00536,
+    "mean_k5_all14_sample_sd_ddof1": 0.00664,
+    "mean_k5_all14_pop_sd_ddof0": 0.00542,
+    "mean_k32_all14_sample_sd_ddof1": 0.00367,
+    "mean_k32_all14_pop_sd_ddof0": 0.00299
+  }
+}
