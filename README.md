@@ -4,7 +4,6 @@ Code, configurations, tests, and compact verified result tables for the paper:
 
 > **Do Tabular Foundation Models Need Sparse Autoencoders? Spectral Dispersion, Feature Splitting, and Causal Steering in TabPFN-v2 and TabICLv2**
 
-- **Author:** Binh Nguyen (Independent Researcher) ? lx9182@gmail.com ? [ORCID: 0009-0001-1136-3187](https://orcid.org/0009-0001-1136-3187)
 - **Paper PDF:** [`paper/main.pdf`](paper/main.pdf)
 - **arXiv:** to be added upon posting
 - **Code / artifact repository:** this repository
