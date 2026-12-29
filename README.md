@@ -4,9 +4,9 @@ Code, configurations, tests, and compact verified result tables for the paper:
 
 > **Do Tabular Foundation Models Need Sparse Autoencoders? Spectral Dispersion, Feature Splitting, and Causal Steering in TabPFN-v2 and TabICLv2**
 
-- **Paper PDF:** [`paper/main.pdf`](paper/main.pdf)
-- **arXiv:** to be added upon posting
-- **Code / artifact repository:** this repository
+- **Preprint (alphaXiv):** [`2612.tabular-foundation-models-sparse-autoencoders`](https://www.alphaxiv.org/abs/2612.tabular-foundation-models-sparse-autoencoders) · **DOI:** [`10.83249/rsh3-0806`](https://doi.org/10.83249/rsh3-0806)
+- **Paper PDF:** [`paper/main.pdf`](paper/main.pdf) ([direct alphaXiv PDF](https://www.alphaxiv.org/abs/2612.tabular-foundation-models-sparse-autoencoders.pdf))
+- **Code / artifact repository:** [`https://github.com/lx9182/tfm-sae`](https://github.com/lx9182/tfm-sae)
 
 ## What this repository contains
 
@@ -109,7 +109,18 @@ Notes:
 
 ## Paper / citation / license
 
-The manuscript source and compiled PDF live under [`paper/`](paper/). Please cite the arXiv preprint once it is posted; a machine-readable citation file will be added with the preprint release.
+The manuscript source and compiled PDF live under [`paper/`](paper/), and the public preprint is hosted on [alphaXiv](https://www.alphaxiv.org/abs/2612.tabular-foundation-models-sparse-autoencoders) (DOI: [`10.83249/rsh3-0806`](https://doi.org/10.83249/rsh3-0806); machine-readable metadata in [`CITATION.cff`](CITATION.cff)):
+
+```bibtex
+@misc{2612.tabular-foundation-models-sparse-autoencoders,
+  title     = {Do Tabular Foundation Models Need Sparse Autoencoders? Spectral Dispersion, Feature Splitting, and Causal Steering in TabPFN-v2 and TabICLv2},
+  author    = {Binh Nguyen},
+  year      = {2026},
+  publisher = {alphaXiv},
+  doi       = {10.83249/rsh3-0806},
+  url       = {https://www.alphaxiv.org/abs/2612.tabular-foundation-models-sparse-autoencoders}
+}
+```
 
 - **Code, scripts, configurations, tests, and compact result tables:** MIT License — see [`LICENSE`](LICENSE).
 - **Paper text, PDF, and figures (`paper/`):** Creative Commons Attribution 4.0 International (CC BY 4.0) — see [`paper/LICENSE`](paper/LICENSE).

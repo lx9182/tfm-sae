@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use this codebase, result tables, or findings, please cite the accompanying preprint."
+title: "tfm-sae: Do Tabular Foundation Models Need Sparse Autoencoders?"
+type: software
+authors:
+  - given-names: Binh
+    family-names: Nguyen
+    email: lx9182@gmail.com
+repository-code: "https://github.com/lx9182/tfm-sae"
+url: "https://www.alphaxiv.org/abs/2612.tabular-foundation-models-sparse-autoencoders"
+license: MIT
+preferred-citation:
+  type: article
+  title: "Do Tabular Foundation Models Need Sparse Autoencoders? Spectral Dispersion, Feature Splitting, and Causal Steering in TabPFN-v2 and TabICLv2"
+  authors:
+    - given-names: Binh
+      family-names: Nguyen
+      email: lx9182@gmail.com
+  year: 2026
+  month: 12
+  doi: "10.83249/rsh3-0806"
+  url: "https://www.alphaxiv.org/abs/2612.tabular-foundation-models-sparse-autoencoders"
+  publisher:
+    name: "alphaXiv"
